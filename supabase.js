@@ -146,12 +146,12 @@ export async function edit(table,id,fields) {
 }
 
 /** Geração segura de rascunho comercial: a chave Groq nunca fica no navegador. */
-export async function generateLeadMessage(leadId,siteReady=false){
+export async function generateLeadMessage(leadId,siteReady=false,context=''){
   const cfg=config(),token=await accessToken();
   const response=await fetch(cfg.url+'/functions/v1/generate-lead-message',{
     method:'POST',cache:'no-store',
     headers:{'apikey':cfg.key,'Authorization':'Bearer '+token,'Content-Type':'application/json'},
-    body:JSON.stringify({lead_id:leadId,site_ready:siteReady===true})
+    body:JSON.stringify({lead_id:leadId,site_ready:siteReady===true,context:String(context||'').slice(0,500)})
   });
   const body=await response.json().catch(()=>({}));
   if(!response.ok)throw new Error(body.error||'Erro na geração com Groq (HTTP '+response.status+').');
