@@ -17,3 +17,24 @@ export function digitalPresence(p,source='places'){
  return {ownWebsite,socialLinks,platformLinks,websiteState:ownWebsite?'present':checked&&!links.some(x=>linkKind(x)==='unknown')?'absent':'unknown',socialState:socialLinks.length?'present':p.socialChecked===true?'absent':'unknown'};
 }
 export function enrich(p,source='places'){return {...p,...digitalPresence(p,source),googlePlaceId:source==='places'?p.id:null,cellular:celularBR(p.phone)};}
+
+/** Valid Brazilian commercial phone; availability on WhatsApp is not guaranteed. */
+export function whatsappPhone(value){
+ const raw=String(value??'').trim();
+ if(!/^[+\d\s().-]+$/.test(raw))return '';
+ let digits=raw.replace(/\D/g,'');
+ if((digits.length===12||digits.length===13)&&digits.startsWith('55'))digits=digits.slice(2);
+ return /^[1-9][1-9](?:9\d{8}|[2-5]\d{7})$/.test(digits)?'55'+digits:'';
+}
+export function whatsappContactLink(value,message=''){
+ const phone=whatsappPhone(value);
+ return phone?'https://wa.me/'+phone+(message?'?text='+encodeURIComponent(message):''):'';
+}
+const matchText=value=>String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+/** Resolve only an unambiguous official result; never persist a scanner-local ID. */
+export function matchOfficialPlace(place,candidates){
+ const name=matchText(place.name),phone=whatsappPhone(place.phone),address=matchText(place.address);
+ if(!name||(!phone&&!address))return null;
+ const matches=(Array.isArray(candidates)?candidates:[]).filter(p=>p.id&&matchText(p.name)===name&&((phone&&whatsappPhone(p.phone)===phone)||(address&&matchText(p.address)===address)));
+ return matches.length===1?matches[0]:null;
+}
