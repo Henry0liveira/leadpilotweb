@@ -140,7 +140,7 @@ function insights(){
 
 /** Normaliza números do Brasil para WhatsApp. Nenhuma mensagem é enviada por esta função. */
 function whatsappNumber(lead){
-  return whatsappPhone(lead?.whatsapp_phone)||whatsappPhone(lead?.phone)||'';
+  return whatsappPhone(lead?.whatsapp_phone)||whatsappPhone(lead?.phone)||whatsappPhone(liveCrmDetails.get(lead?.google_place_id)?.phone)||'';
 }
 
 let liveCrmDetails=new Map(),liveCrmOwner=null,liveCrmBusy=false,liveCrmEpoch=0;
@@ -158,7 +158,7 @@ function crm(){
   return `<div class="lead-quick-actions"><button type="button" class="btn primary" data-open-lead>${icon('plus',17)} Criar lead manual</button><span>Cadastre um estabelecimento diretamente no CRM.</span></div><div class="crm-intro"><div class="crm-intro-copy">${icon('kanban',19)} <span>Arraste os cards entre as colunas ou abra o lead para editar a etapa.</span></div><span>${pipeline.length} leads selecionados</span></div>
     <div class="kanban-scroll"><div class="kanban-board">${STAGES.map(([stage,title],idx)=>{
       const items=pipeline.filter(l=>l.pipeline_stage===stage);
-      return `<section class="kanban-column" data-drop-stage="${stage}"><div class="column-head"><span class="stage-marker stage-${idx}"></span><h3>${title}</h3><span class="column-count">${items.length}</span></div><div class="column-cards">${items.map(l=>`<article class="pipeline-card" draggable="true" data-drag-lead="${l.id}"><div class="pipeline-card-head"><div class="tiny-company">${esc(initials(l.business_name))}</div>${l.lead_score!==null?badge('Score '+l.lead_score,'soft'):''}</div><h4>${esc(truncate(l.business_name,36))}</h4>${l.referenceOnly?`<button type="button" class="btn outline small" data-live-place="${l.id}" ${liveCrmBusy?'disabled':''}>${l.livePlace?'Atualizar ficha':'Consultar ficha Google Maps'}</button>`:''}${l.google_place_id&&l.livePlace?`<small>Google Maps · ficha ao vivo</small><p>${esc(l.livePlace.phone||'Telefone não informado')}</p><p>${esc(l.livePlace.address||'Endereço não informado')}</p>${(l.livePlace.attributions||[]).map(a=>`<small>${esc(a.provider||'')}</small>`).join('')}${l.livePlace.maps?`<a href="https://www.google.com/maps/search/?api=1&query=Google&query_place_id=${encodeURIComponent(l.google_place_id)}" target="_blank" rel="noopener noreferrer">Abrir ficha</a>`:''}`:''}<p>${esc(l.category||'Empresa')} ${l.city?' · '+esc(l.city):''}</p>${l.contact_id?`<div class="lead-match-chip">${icon('link',13)} WhatsApp relacionado</div>`:''}${whatsappNumber(l)?`<a class="btn outline small" href="${esc(whatsappContactLink(whatsappNumber(l)))}" target="_blank" rel="noopener noreferrer">${icon('messages',14)} Abrir WhatsApp</a>`:''}${!l.referenceOnly?`<button type="button" class="btn outline small lead-draft-button" data-message-lead="${l.id}">${icon('spark',14)} Mensagem IA</button>`:''}<div class="pipeline-footer">${l.phone?`<span>${icon('messages',14)} WhatsApp / telefone</span>`:`<span>${icon('clock',14)} Sem telefone</span>`}<button type="button" data-edit-lead="${l.id}" class="tiny-action" title="Editar lead" aria-label="Editar ${esc(l.business_name)}">${icon('arrow',16)}</button><button type="button" data-delete-lead="${l.id}" class="tiny-action delete-lead-btn" title="Excluir lead" aria-label="Excluir ${esc(l.business_name)}">${icon('trash',16)}</button></div></article>`).join('')}${items.length?'':`<div class="kanban-empty">Arraste leads para esta etapa</div>`}</div></section>`;
+      return `<section class="kanban-column" data-drop-stage="${stage}"><div class="column-head"><span class="stage-marker stage-${idx}"></span><h3>${title}</h3><span class="column-count">${items.length}</span></div><div class="column-cards">${items.map(l=>`<article class="pipeline-card" draggable="true" data-drag-lead="${l.id}"><div class="pipeline-card-head"><div class="tiny-company">${esc(initials(l.business_name))}</div>${l.lead_score!==null?badge('Score '+l.lead_score,'soft'):''}</div><h4>${esc(truncate(l.business_name,36))}</h4>${l.referenceOnly?`<button type="button" class="btn outline small" data-live-place="${l.id}" ${liveCrmBusy?'disabled':''}>${l.livePlace?'Atualizar ficha':'Consultar ficha Google Maps'}</button>`:''}${l.google_place_id&&l.livePlace?`<small>Google Maps · ficha ao vivo</small><p>${esc(l.livePlace.phone||'Telefone não informado')}</p><p>${esc(l.livePlace.address||'Endereço não informado')}</p>${(l.livePlace.attributions||[]).map(a=>`<small>${esc(a.provider||'')}</small>`).join('')}${l.livePlace.maps?`<a href="https://www.google.com/maps/search/?api=1&query=Google&query_place_id=${encodeURIComponent(l.google_place_id)}" target="_blank" rel="noopener noreferrer">Abrir ficha</a>`:''}`:''}<p>${esc(l.category||'Empresa')} ${l.city?' · '+esc(l.city):''}</p>${l.contact_id?`<div class="lead-match-chip">${icon('link',13)} WhatsApp relacionado</div>`:''}${whatsappNumber(l)?`<a class="btn outline small" href="${esc(whatsappContactLink(whatsappNumber(l)))}" target="_blank" rel="noopener noreferrer">${icon('messages',14)} Abrir WhatsApp</a>`:''}<button type="button" class="btn outline small lead-draft-button" data-message-lead="${l.id}">${icon('spark',14)} Gerar mensagem com IA</button><div class="pipeline-footer">${l.phone?`<span>${icon('messages',14)} WhatsApp / telefone</span>`:`<span>${icon('clock',14)} Sem telefone</span>`}<button type="button" data-edit-lead="${l.id}" class="tiny-action" title="Editar lead" aria-label="Editar ${esc(l.business_name)}">${icon('arrow',16)}</button><button type="button" data-delete-lead="${l.id}" class="tiny-action delete-lead-btn" title="Excluir lead" aria-label="Excluir ${esc(l.business_name)}">${icon('trash',16)}</button></div></article>`).join('')}${items.length?'':`<div class="kanban-empty">Arraste leads para esta etapa</div>`}</div></section>`;
     }).join('')}</div></div>${pipeline.length?'':`<div class="empty-cta">${empty('Seu CRM começa com um lead','Crie um lead manualmente ou selecione os que importou na aba Prospecção.','kanban')}<button class="btn primary" data-open-lead>${icon('plus',16)} Adicionar primeiro lead</button></div>`}`;
 }
 function prospects(){
@@ -189,11 +189,11 @@ function modalHtml(){
     if(!lead)return '';
     const phone=whatsappNumber(lead);
     const message=state.modal.draft??lead.ai_message_draft??'';
-    return `<div class="modal-shade" data-modal-dismiss><div role="dialog" aria-modal="true" aria-labelledby="modal-title" class="modal"><div class="modal-top"><div><span class="panel-kicker">ORBYTA · PROSPECÇÃO MANUAL</span><h2 id="modal-title">Mensagem para ${esc(lead.business_name)}</h2><p class="match-info">${phone?'Destino: +'+esc(phone):'WhatsApp não informado ou número inválido'}</p></div><button class="icon-button" data-modal-close aria-label="Fechar">${icon('close',19)}</button></div>
+    return `<div class="modal-shade" data-modal-dismiss><div role="dialog" aria-modal="true" aria-labelledby="modal-title" class="modal"><div class="modal-top"><div><span class="panel-kicker">ORBYTA · PROSPECÇÃO MANUAL</span><h2 id="modal-title">Mensagem para ${esc(liveCrmDetails.get(lead.google_place_id)?.name||lead.business_name)}</h2><p class="match-info">${phone?'Destino: +'+esc(phone):'WhatsApp não informado ou número inválido'}</p></div><button class="icon-button" data-modal-close aria-label="Fechar">${icon('close',19)}</button></div>
       <form id="ai-draft-form" class="modal-form">
         <p class="lead-form-hint">Gere uma mensagem personalizada com a IA, revise o conteúdo e envie manualmente. Marque a opção abaixo apenas se a demonstração já foi preparada para este estabelecimento. Este recurso não dispara mensagens pela Evolution API.</p>
         <label class="full site-ready-confirmation"><input type="checkbox" name="site_ready" ${state.modal.siteReady?"checked":""}> O site demonstrativo deste estabelecimento já está pronto para apresentar</label><button type="button" class="btn outline" data-generate-message="${lead.id}" ${state.busy?'disabled':''}>${icon('spark',16)} ${message?'Gerar outra mensagem com Groq':'Gerar mensagem com Groq'}</button>
-        <label class="full">MENSAGEM EDITÁVEL<textarea name="message" rows="7" maxlength="1500" placeholder="Gere uma mensagem com IA ou escreva sua abordagem aqui">${esc(message)}</textarea></label>
+        ${lead.business_name===REFERENCE_NAME?`<label class="full">Contexto próprio (opcional)<textarea name="context" rows="2" maxlength="500" placeholder="Ex.: segmento ou necessidade que você confirmou">${esc(state.modal.context||'')}</textarea></label>`:''}<label class="full">MENSAGEM EDITÁVEL<textarea name="message" rows="7" maxlength="1500" placeholder="Gere uma mensagem com IA ou escreva sua abordagem aqui">${esc(message)}</textarea></label>
         <p class="lead-form-hint">Ao clicar em “Abrir WhatsApp”, a conversa será aberta com o número e o texto preenchidos. O envio final depende da sua ação no WhatsApp.</p>
         <div class="modal-bottom"><button type="button" class="btn outline" data-modal-close>Cancelar</button><button type="submit" class="btn outline" ${state.busy?'disabled':''}>Salvar rascunho</button><button type="button" class="btn primary" data-open-whatsapp="${lead.id}" ${phone?'':'disabled'}>${icon('messages',16)} Abrir WhatsApp</button></div>
       </form></div></div>`;
@@ -271,7 +271,8 @@ document.addEventListener('click',async e=>{
   if(el.hasAttribute('data-message-lead')){
     const lead=leadOf(el.dataset.messageLead);
     if(!lead)return;
-    if(lead.google_place_id&&lead.business_name===REFERENCE_NAME){toast('Cadastre o nome e os dados de fonte própria ou licenciada em Editar lead antes de gerar uma mensagem personalizada.',true);return;}
+    if(lead.google_place_id&&lead.business_name===REFERENCE_NAME&&!liveCrmDetails.has(lead.google_place_id)&&state.view==='crm')await loadCrmDetails(lead.id);
+    if(!state.me||!leadOf(lead.id))return;
     state.modal={type:'ai-draft',id:lead.id,draft:lead.ai_message_draft||''};
     render();return;
   }
@@ -282,8 +283,9 @@ document.addEventListener('click',async e=>{
     if(current&&!confirm('Substituir a mensagem atual por uma nova versão gerada pela IA?'))return;
     await run(async()=>{
       const siteReady=document.querySelector('#ai-draft-form input[name="site_ready"]')?.checked===true;
-      const message=await generateLeadMessage(id,siteReady);
-      state.modal={type:'ai-draft',id,draft:message,siteReady};
+      const context=document.querySelector('#ai-draft-form textarea[name="context"]')?.value?.trim()||'';
+      const message=await generateLeadMessage(id,siteReady,context);
+      state.modal={type:'ai-draft',id,draft:message,siteReady,context};
       toast('Mensagem personalizada gerada. Revise antes de enviar.');
     });return;
   }
