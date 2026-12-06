@@ -145,6 +145,9 @@ function whatsappNumber(lead){
 
 let liveCrmDetails=new Map(),liveCrmOwner=null,liveCrmBusy=false,liveCrmEpoch=0;
 let liveCrmAttempted=new Set(),liveCrmTimer=null,liveCrmRateLimited=false;
+const pendingCrmPlaces=new Map();
+function receiveProspectPlace(p){if(!p?.id||!p.name)return;const entry={place:p,expires:Date.now()+120000};pendingCrmPlaces.set(p.id,entry);setTimeout(()=>{if(pendingCrmPlaces.get(p.id)===entry)pendingCrmPlaces.delete(p.id);},120000);}
+function consumeProspectPlaces(){for(const [id,entry] of pendingCrmPlaces){if(entry.expires>Date.now())liveCrmDetails.set(id,entry.place);}pendingCrmPlaces.clear();}
 function resetCrmDetails(){
  if(liveCrmTimer!==null)clearTimeout(liveCrmTimer);
  liveCrmTimer=null;liveCrmDetails.clear();liveCrmAttempted.clear();liveCrmEpoch++;liveCrmBusy=false;liveCrmRateLimited=false;
@@ -169,7 +172,7 @@ async function loadCrmDetails(id,{automatic=false}={}){
  liveCrmBusy=true;liveCrmAttempted.add(lead.google_place_id);const epoch=liveCrmEpoch;
  try{
   const token=await accessToken();
-  const response=await fetch('/api/places',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({placeId:lead.google_place_id}),cache:'no-store'});
+  const response=await fetch('/api/places',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({placeId:lead.google_place_id}),cache:'no-store',signal:AbortSignal.timeout(30000)});
   const data=await response.json();
   if(epoch!==liveCrmEpoch||state.me?.id!==uid||state.view!=='crm')return;
   if(response.status===429)liveCrmRateLimited=true;
@@ -179,7 +182,7 @@ async function loadCrmDetails(id,{automatic=false}={}){
  finally{if(epoch===liveCrmEpoch){liveCrmBusy=false;if(state.view==='crm'){if(!state.modal&&!dragged)render();else scheduleCrmDetails();}}}
 }
 function crm(){
-  const pipeline=chosenLeads().map(l=>{const p=liveCrmDetails.get(l.google_place_id);return l.business_name===REFERENCE_NAME?{...l,referenceOnly:true,...(p?{business_name:p.name||l.business_name,phone:p.phone||null,livePlace:p}:{business_name:liveCrmAttempted.has(l.google_place_id)||liveCrmRateLimited?'Nome não consultado':'Carregando nome…'})}:l;});
+  const pipeline=chosenLeads().map(l=>{const p=liveCrmDetails.get(l.google_place_id);return l.business_name===REFERENCE_NAME?{...l,referenceOnly:true,...(p?{business_name:p.name||l.business_name,phone:p.phone||null,livePlace:p}:{business_name:liveCrmAttempted.has(l.google_place_id)||liveCrmRateLimited?'Nome indisponível · Google Maps':'Ficha Google Maps'})}:l;});
   return `<div class="lead-quick-actions"><button type="button" class="btn primary" data-open-lead>${icon('plus',17)} Criar lead manual</button><span>Cadastre um estabelecimento diretamente no CRM.</span></div><div class="crm-intro"><div class="crm-intro-copy">${icon('kanban',19)} <span>Arraste os cards entre as colunas ou abra o lead para editar a etapa.</span></div><span>${pipeline.length} leads selecionados</span></div>
     <div class="kanban-scroll"><div class="kanban-board">${STAGES.map(([stage,title],idx)=>{
       const items=pipeline.filter(l=>l.pipeline_stage===stage);
@@ -242,9 +245,10 @@ function modalHtml(){
 }
 function page(){switch(state.view){case 'inbox':return inbox();case 'insights':return insights();case 'crm':return crm();case 'prospects':return placesMarkup()+prospects();case 'tasks':return tasks();case 'contacts':return contacts();default:return overview();}}
 function render(){
-  if(liveCrmOwner!==state.me?.id){liveCrmOwner=state.me?.id;resetCrmDetails();}
+  if(liveCrmOwner!==state.me?.id){liveCrmOwner=state.me?.id;pendingCrmPlaces.clear();resetCrmDetails();}
+  if(state.view==='crm'&&pendingCrmPlaces.size)consumeProspectPlaces();
   if(state.view!=='crm'&&(liveCrmDetails.size||liveCrmBusy||liveCrmAttempted.size||liveCrmTimer!==null||liveCrmRateLimited))resetCrmDetails();
-  setPlacesContext(state.me?.id||null,state.view,render,refresh);
+  setPlacesContext(state.me?.id||null,state.view,render,refresh,receiveProspectPlace);
   const root=$('#app');if(!root)return;
   if(!state.ready){root.innerHTML='<div class="app-boot"><div class="boot-mark">✦</div><p>Preparando seu workspace…</p></div>';return;}
   if(!state.me){root.innerHTML=loginHtml();return;}
