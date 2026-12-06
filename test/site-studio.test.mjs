@@ -41,8 +41,8 @@ test('timeout retries with premium blueprint for a new site',async()=>{
  if(u.includes('workspace_members'))return Response.json([{workspace_owner_id:'owner'}]);
  if(u.includes('/rest/v1/leads'))return Response.json([{business_name:'Empresa <teste>',category:'Arquitetura'}]);
  const b=JSON.parse(o.body);attempts++;
- if(attempts===1){assert.equal(b.max_tokens,2600);throw new DOMException('timeout','TimeoutError');}
- assert.equal(b.max_tokens,2600);assert.equal(b.model,'openrouter/free');
+ if(attempts===1){assert.equal(b.max_tokens,3600);assert.equal(b.response_format.type,'json_object');assert.equal(b.provider.require_parameters,true);throw new DOMException('timeout','TimeoutError');}
+ assert.equal(b.max_tokens,2300);assert.equal(b.model,'openrouter/free');
  return Response.json({choices:[{message:{content:JSON.stringify(spec)}}]});
  }});
  const r=await call(h,input);assert.equal(attempts,2);assert.equal(r.statusCode,200);assert.equal(r.body.mode,'studio');assert.match(r.body.html,/Espaços com propósito/);assert.match(r.body.html,/Empresa &lt;teste&gt;/);assert.ok(!r.body.html.includes('Empresa <teste>'));
@@ -76,4 +76,27 @@ test('custom mode does not silently return a tiny generic page',async()=>{
  return Response.json({choices:[{message:{content:html}}]});
  }});
  const r=await call(h,{...input,mode:'custom'});assert.equal(r.statusCode,502);assert.equal(r.body.html,undefined);
+});
+
+test('normalizes wrapped, translated and partial briefs without fabricating missing services',async()=>{
+ const {normalizeBlueprint,renderBlueprint,readBlueprint}=await import('../api/site-studio-blueprint.mjs');
+ const raw='~~~json\n'+JSON.stringify({briefing:{hero:{title:'Um novo espaço',description:'Conheça as possibilidades'},servicos:[{titulo:'Projetos',descricao:'A confirmar com a empresa'}]}})+'\n~~~';
+ const normalized=normalizeBlueprint(raw);assert.equal(normalized.headline,'Um novo espaço');assert.equal(normalized.services.length,1);
+ const site=renderBlueprint(raw,{business_name:'Empresa',category:'Arquitetura'});assert.equal(readBlueprint(site).services.length,1);
+ assert.equal(normalizeBlueprint([{type:'text',text:JSON.stringify({headline:'Nova manchete'})}],spec).headline,'Nova manchete');
+ assert.equal(normalizeBlueprint('{"headline":"Novo","subtitle":"Texto","services":["Projetos"],}',null).services[0].description,'');
+ assert.throws(()=>normalizeBlueprint('sem json'),/brief_no_json/);
+});
+test('invalid first response receives a different structured repair prompt',async()=>{
+ let attempts=0;const handler=createHandler({env,fetchImpl:async(u,o)=>{
+ if(u.includes('/auth/'))return Response.json({id:'member'});
+ if(u.includes('workspace_members'))return Response.json([{workspace_owner_id:'owner'}]);
+ if(u.includes('/rest/v1/leads'))return Response.json([{business_name:'Empresa'}]);
+ const body=JSON.parse(o.body);attempts++;
+ assert.equal(body.response_format.type,'json_object');
+ if(attempts===1)return Response.json({model:'mock',choices:[{message:{content:'texto inválido'},finish_reason:'stop'}]});
+ assert.match(body.messages[0].content,/Obrigatório/);
+ return Response.json({choices:[{message:{content:[{type:'text',text:JSON.stringify({title:'Título',subtitle:'Texto',services:[{name:'Serviço'}]})}]}}]});
+ }});
+ const r=await call(handler,input);assert.equal(attempts,2);assert.equal(r.statusCode,200);assert.match(r.body.html,/Título/);
 });

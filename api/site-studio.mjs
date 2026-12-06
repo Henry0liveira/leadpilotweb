@@ -43,18 +43,21 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
    quotas.set(user.id,{start:q.start,count:q.count+1,last:t});
    const commercial=Object.fromEntries(['business_name','category','city'].map(k=>[k,String(leads[0][k]||'').slice(0,180)]));
    const model=env.OPENROUTER_MODEL||'openrouter/free';
-   const call=async(messages,max_tokens,timeout)=>{
+   const call=async(messages,max_tokens,timeout,structured=false)=>{
     const started=Date.now();
     const response=await fetchImpl('https://openrouter.ai/api/v1/chat/completions',{
      method:'POST',headers:{Authorization:'Bearer '+routerKey,'Content-Type':'application/json','X-Title':'LeadPilot Website Studio'},
-     body:JSON.stringify({model,messages,max_tokens}),signal:AbortSignal.timeout(timeout)
+     body:JSON.stringify({model,messages,max_tokens,...(structured?{response_format:{type:'json_object'},provider:{require_parameters:true}}:{})}),signal:AbortSignal.timeout(timeout)
     });
     console.info('[site-studio] upstream',JSON.stringify({status:response.status,elapsedMs:Date.now()-started}));
     if(!response.ok){const error=new Error('upstream');error.status=response.status;throw error;}
     const data=await response.json();
     if(data.error){const error=new Error('upstream');error.status=Number(data.error.code)||502;throw error;}
-    if(data.choices?.[0]?.finish_reason==='length')throw Error('truncated');
-    return {content:data.choices?.[0]?.message?.content,model:data.model};
+    const choice=data.choices?.[0],content=choice?.message?.content;
+    console.info('[site-studio] output',JSON.stringify({model:String(data.model||model).slice(0,120),finish:String(choice?.finish_reason||'unknown').slice(0,30),contentLength:typeof content==='string'?content.length:Array.isArray(content)?content.length:0,completionTokens:Number(data.usage?.completion_tokens)||0,reasoningTokens:Number(data.usage?.completion_tokens_details?.reasoning_tokens)||0}));
+    if(!structured&&choice?.finish_reason==='length')throw Error('truncated');
+    if(!content)throw Error('empty_content');
+    return {content,model:data.model};
    };
    const previous=!rebuild?readBlueprint(html):null;
    const brief='Você é diretor de arte e copywriter sênior. Crie um briefing de design premium para uma landing page comercial. Retorne somente JSON com: layout (editorial, modern ou bold), visual (architecture, energy, wellness ou abstract), accent (blue, green, gold, violet, coral, sand ou lime), eyebrow, headline (até 100 caracteres, específico e memorável), subtitle (até 260), cta, servicesHeading, servicesIntro, services (3 a 6 objetos title e description, cada descrição até 200 caracteres), aboutHeading, about (até 500), principles (3 propostas de valor sem alegações factuais não confirmadas), contactHeading, contactText. Evite clichês e textos repetidos. Escolha composição coerente com segmento e pedido. Não invente portfólio, avaliações, clientes, certificações, telefone, endereço, preços, resultados ou fotos de projetos reais. Use apenas dados comerciais autorizados. Ao editar, mantenha campos não solicitados; ao refazer, proponha nova direção. Não gere HTML. O motor local implementa a direção visual.';
@@ -75,20 +78,21 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
     }
     for(let i=0;i<2;i++){
      try{
-      result=await call(messages,2600,i===0?45000:38000);
-      const generated=renderBlueprint(result.content,commercial,{style});
+      const repair=i===1?[{role:'system',content:'Retorne exclusivamente um objeto JSON válido. Obrigatório: headline (string), subtitle (string), services (array com pelo menos um objeto title e description). Opcional: layout, visual, accent, about, servicesHeading, cta. Use português e os dados fornecidos. Não invente serviços específicos não confirmados, clientes ou números. Sem HTML, sem comentários. Em edições preserve campos existentes.'},messages[1]]:messages;
+      result=await call(repair,i===0?3600:2300,i===0?45000:38000,true);
+      const generated=renderBlueprint(result.content,commercial,{style,previous});
       console.info('[site-studio] completed',JSON.stringify({mode:'studio',model:result.model||model}));
       return res.status(200).json({html:generated,mode:'studio'});
      }catch(err){
-      if(err.status&&err.status<500&&err.status!==408)return errorResponse(err);
-      console.warn('[site-studio] design retry',JSON.stringify({attempt:i+1,reason:err.name==='TimeoutError'?'timeout':err.status?'upstream_'+err.status:'invalid_output'}));
+      if(err.status&&err.status<500&&err.status!==408&&!(i===0&&[400,404,422].includes(err.status)))return errorResponse(err);
+      console.warn('[site-studio] design retry',JSON.stringify({attempt:i+1,reason:err.name==='TimeoutError'?'timeout':err.status?'upstream_'+err.status:/^(brief_[a-z_]+|empty_content|truncated)$/.test(err.message)?err.message:'invalid_output'}));
       if(i===1)throw err;
      }
     }
    }catch(err){
     const handled=errorResponse(err);if(handled)return handled;
     console.warn('[site-studio] failed',JSON.stringify({mode,reason:err.name==='TimeoutError'?'timeout':err.status?'upstream_'+err.status:'invalid_output'}));
-    return res.status(502).json({error:mode==='custom'?'O modo autoral não concluiu um site completo. Nenhum HTML simplificado foi entregue. Tente o Studio Premium ou outro modelo.':html?'A IA não concluiu o novo design. A versão anterior foi preservada.':'A IA não concluiu o briefing após duas tentativas. Tente novamente.',code:'GENERATION_RETRY_FAILED'});
+    return res.status(502).json({error:mode==='custom'?'O modo autoral não concluiu um site completo. Nenhum HTML simplificado foi entregue. Tente o Studio Premium ou outro modelo.':html?'A IA não concluiu o novo design. A versão anterior foi preservada.':'OpenRouter não entregou um briefing utilizável nas duas tentativas. Consulte o diagnóstico ou tente outro modelo compatível com JSON.',code:'GENERATION_RETRY_FAILED',diagnostic:/^(brief_[a-z_]+|empty_content|truncated)$/.test(err.message)?err.message:err.name==='TimeoutError'?'timeout':'upstream_or_invalid'});
    }
   }catch(e){return res.status(502).json({error:e?.name==='TimeoutError'?'A geração ultrapassou o tempo limite. Tente uma página menor.':'Não foi possível gerar um documento HTML completo. Tente novamente.'});}
  };

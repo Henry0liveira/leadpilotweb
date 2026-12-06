@@ -7,3 +7,5 @@ Configure OPENROUTER_API_KEY como variável sensível no projeto Vercel leadpilo
 Testes: npm test (inclui testes com respostas simuladas). A API real precisa de chave válida e teste autenticado.
 
 Geração: Studio Premium é o padrão e solicita briefing JSON de direção de arte em vez de código compacto. Três composições, quatro ilustrações vetoriais conceituais, conteúdo dinâmico, menu responsivo e foto de capa própria (até 1 MB, local ao navegador, incluída no HTML exportado). A IA recebe o briefing anterior para edições. O modo autoral opcional solicita HTML livre de até 11000 tokens; não há fallback para HTML reduzido. O modo autoral pode exceder o tempo do provedor gratuito. Não publica automaticamente nem usa imagens de terceiros.
+
+O Studio solicita JSON estruturado com response_format e require_parameters. A segunda tentativa usa instrução de recuperação mais curta. O parser aceita objetos encapsulados, aliases em português, respostas em blocos de texto e edições parciais sobre briefing anterior; não inventa serviços para preencher lacunas. Os logs incluem apenas o modelo, tamanho da resposta, finish_reason e contagem de tokens, além de códigos de validação.

@@ -23,13 +23,44 @@ function art(kind,id){
  const abstract='<rect width="800" height="680" fill="#152a30"/><rect width="800" height="680" fill="url(#grid'+id+')" color="#e2ffe0"/><g transform="translate(400 340)" fill="none" stroke="#b7e7ad"><circle r="220" opacity=".28"/><circle r="165" opacity=".7"/><circle r="100" opacity=".7"/><ellipse rx="250" ry="105" transform="rotate(35)"/><ellipse rx="250" ry="105" transform="rotate(-35)"/><path d="M-275 0H275M0-275V275" opacity=".4"/><circle r="34" fill="#b7e7ad"/><circle cx="200" cy="-125" r="8" fill="#fff"/><circle cx="-180" cy="145" r="8" fill="#fff"/></g>';
  return opening+defs+({architecture:arch,energy,wellness,abstract}[kind]||abstract)+'</svg>';
 }
+export function normalizeBlueprint(raw,previous=null){
+ if(Array.isArray(raw))raw=raw.map(x=>typeof x==='string'?x:typeof x?.text==='string'?x.text:'').join('');
+ let data=raw;
+ if(typeof raw==='string'){
+  if(raw.length>28000)throw Error('brief_too_large');
+  const cleaned=raw.replace(/<think>[\s\S]*?<\/think>/gi,'').trim();
+  const start=cleaned.indexOf('{'),end=cleaned.lastIndexOf('}');
+  if(start<0||end<start)throw Error('brief_no_json');
+  const candidate=cleaned.slice(start,end+1);
+  try{data=JSON.parse(candidate);}catch{try{data=JSON.parse(candidate.replace(/,\s*([}\]])/g,'$1'));}catch{throw Error('brief_json_syntax');}}
+ }
+ if(!data||typeof data!=='object'||Array.isArray(data))throw Error('brief_not_object');
+ for(const key of ['briefing','brief','design','blueprint','site'])if(data[key]&&typeof data[key]==='object'&&!Array.isArray(data[key])){data={...data,...data[key]};break;}
+ const hero=data.hero&&typeof data.hero==='object'?data.hero:{};
+ const about=data.about&&typeof data.about==='object'?data.about:{};
+ const sections=data.sections&&typeof data.sections==='object'?data.sections:{};
+ const contact=data.contact&&typeof data.contact==='object'?data.contact:{};
+ const pick=(...values)=>values.find(v=>typeof v==='string'&&v.trim());
+ const mapped={...data,
+  headline:pick(data.headline,data.title,data.titulo,hero.headline,hero.title,hero.titulo),
+  subtitle:pick(data.subtitle,data.subheading,data.description,data.subtitulo,hero.subtitle,hero.description),
+  about:pick(data.about,data.sobre,about.text,about.description,about.content),
+  aboutHeading:pick(data.aboutHeading,about.title),
+  cta:pick(data.cta,hero.cta,hero.button),
+  contactHeading:pick(data.contactHeading,contact.title),
+  contactText:pick(data.contactText,contact.description,contact.text),
+  services:Array.isArray(data.services)?data.services:Array.isArray(data.servicos)?data.servicos:Array.isArray(sections.services)?sections.services:Array.isArray(data.services?.items)?data.services.items:undefined};
+ if(!Object.values(mapped).some(v=>v!==undefined&&v!==null)||(!mapped.headline&&!mapped.subtitle&&!mapped.services&&!mapped.about&&!mapped.layout&&!mapped.visual&&!mapped.accent&&!mapped.cta&&!mapped.contactHeading&&!mapped.servicesHeading&&!mapped.principles))throw Error('brief_missing_content');
+ const merged={...(previous||{}),...Object.fromEntries(Object.entries(mapped).filter(([,v])=>v!==undefined&&v!==null&&v!==''))};
+ if(!txt(merged.headline,100)||!txt(merged.subtitle,260))throw Error('brief_missing_hero');
+ const services=(Array.isArray(merged.services)?merged.services:[]).slice(0,6).map(s=>typeof s==='string'?{title:txt(s,65),description:''}:{title:txt(pick(s?.title,s?.name,s?.titulo),65),description:txt(pick(s?.description,s?.text,s?.descricao),200)}).filter(s=>s.title);
+ if(!services.length)throw Error('brief_missing_services');
+ merged.services=services;
+ return merged;
+}
 export function renderBlueprint(raw,company,options={}){
- if(typeof raw!=='string'||raw.length>28000)throw Error('invalid blueprint');
- const start=raw.indexOf('{'),end=raw.lastIndexOf('}');if(start<0||end<start)throw Error('invalid blueprint');
- const data=JSON.parse(raw.slice(start,end+1));
- if(!data||!txt(data.headline,100)||!txt(data.subtitle,260)||!Array.isArray(data.services))throw Error('invalid blueprint');
- const services=data.services.slice(0,6).map(s=>({title:txt(s?.title,65),description:txt(s?.description,200)})).filter(s=>s.title&&s.description);
- if(services.length<3)throw Error('insufficient services');
+ const data=normalizeBlueprint(raw,options.previous);
+ const services=data.services;
  const segment=txt(company.category,180),name=txt(company.business_name,180),city=txt(company.city,180);
  const layout=layouts.includes(options.style)?options.style:layouts.includes(data.layout)?data.layout:/arquitet|interior|design|im[oó]ve/i.test(segment)?'editorial':/academ|fitness|est[eé]tica|beleza/i.test(segment)?'bold':'modern';
  const visual=arts.includes(data.visual)?data.visual:/arquitet|interior|im[oó]ve/i.test(segment)?'architecture':/solar|energia/i.test(segment)?'energy':/sa[uú]de|fitness|academ|bem.estar/i.test(segment)?'wellness':'abstract';
