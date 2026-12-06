@@ -21,7 +21,7 @@ test('checks membership and owned lead, sends only allowed fields to Gemini',asy
  return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(spec)}]},finishReason:'STOP'}]});
  }});
  const res=await call(handler,input);assert.equal(res.statusCode,200);assert.match(res.body.html,/LP_DESIGN_V2/);assert.match(res.body.html,/Espaços com propósito/);assert.match(requests[2].url,/owner_id=eq.owner/);
- assert.equal(requests[3].url,'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent');
+ assert.equal(requests[3].url,'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent');
  const body=JSON.parse(requests[3].options.body);assert.equal(body.generationConfig.responseMimeType,'application/json');assert.ok(!JSON.stringify(body).includes('PRIVATE'));assert.equal(requests[3].options.headers['x-goog-api-key'],'test-secret');
 });
 test('blocks nonmembers, missing key, inaccessible and reference-only leads',async()=>{
@@ -41,8 +41,8 @@ test('timeout retries with premium blueprint for a new site',async()=>{
  if(u.includes('workspace_members'))return Response.json([{workspace_owner_id:'owner'}]);
  if(u.includes('/rest/v1/leads'))return Response.json([{business_name:'Empresa <teste>',category:'Arquitetura'}]);
  const b=JSON.parse(o.body);attempts++;
- if(attempts===1){assert.equal(b.generationConfig.maxOutputTokens,8192);assert.equal(b.generationConfig.responseMimeType,'application/json');assert.ok(b.generationConfig.responseSchema);throw new DOMException('timeout','TimeoutError');}
- assert.equal(b.generationConfig.maxOutputTokens,4096);
+ if(attempts===1){assert.equal(b.generationConfig.maxOutputTokens,4096);assert.equal(b.generationConfig.thinkingConfig.thinkingLevel,'MINIMAL');assert.match(u,/gemini-3\.5-flash-lite/);assert.equal(b.generationConfig.responseMimeType,'application/json');assert.ok(b.generationConfig.responseSchema);throw new DOMException('timeout','TimeoutError');}
+ assert.equal(b.generationConfig.maxOutputTokens,3072);assert.match(u,/gemini-3\.1-flash-lite/);assert.equal(b.generationConfig.responseSchema,undefined);
  return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(spec)}]}}]});
  }});
  const r=await call(h,input);assert.equal(attempts,2);assert.equal(r.statusCode,200);assert.equal(r.body.mode,'studio');assert.match(r.body.html,/Espaços com propósito/);assert.match(r.body.html,/Empresa &lt;teste&gt;/);assert.ok(!r.body.html.includes('Empresa <teste>'));
@@ -54,7 +54,7 @@ test('two failed edits never replace original HTML',async()=>{
  if(u.includes('/rest/v1/leads'))return Response.json([{business_name:'Empresa'}]);
  attempts++;throw new DOMException('timeout','TimeoutError');
  }});
- const r=await call(h,{...input,html});assert.equal(attempts,2);assert.equal(r.statusCode,502);assert.match(r.body.error,/versão anterior/);assert.equal(r.body.html,undefined);
+ const r=await call(h,{...input,html});assert.equal(attempts,2);assert.equal(r.statusCode,504);assert.equal(r.body.diagnostic,'timeout');assert.match(r.body.error,/tempo de resposta/);assert.match(r.body.error,/versão anterior/);assert.equal(r.body.html,undefined);
 });
 
 test('premium layouts use distinct compositions and preserve blueprint context',async()=>{
@@ -106,4 +106,25 @@ test('photo endpoint authenticates and rejects arbitrary urls',async()=>{
  const h=createPhoto({env:{...env,GOOGLE_PLACES_API_KEY:'maps-secret'},fetchImpl:async u=>{if(u.includes('/auth/'))return Response.json({id:'member'});if(u.includes('workspace_members'))return Response.json([{user_id:'member'}]);return Response.json({photoUri:'https://lh3.googleusercontent.com/p/example'});}});
  assert.equal((await call(h,{name:'https://evil.example/'})).statusCode,400);
  const res=await call(h,{name:'places/ABCDE/photos/FGHIJ'});assert.equal(res.statusCode,200);assert.match(res.body.url,/googleusercontent/);
+});
+
+test('Gemini configuration separates Studio and custom models',async()=>{
+ const requests=[];const h=createHandler({env:{...env,GEMINI_MODEL:'gemini-3.8-flash'},fetchImpl:async(u,o)=>{
+ if(u.includes('/auth/'))return Response.json({id:'member'});
+ if(u.includes('workspace_members'))return Response.json([{workspace_owner_id:'owner'}]);
+ if(u.includes('/rest/v1/leads'))return Response.json([{business_name:'Empresa'}]);
+ requests.push({url:u,body:JSON.parse(o.body)});
+ return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(spec)}]}}]});
+ }});
+ const r=await call(h,input);assert.equal(r.statusCode,200);assert.match(requests[0].url,/gemini-3\.5-flash-lite/);assert.equal(r.body.model,'gemini-3.5-flash-lite');
+ assert.equal(requests[0].body.generationConfig.thinkingConfig.thinkingLevel,'MINIMAL');
+});
+test('Gemini quota failure is not retried across models',async()=>{
+ let attempts=0;const h=createHandler({env,fetchImpl:async(u)=>{
+ if(u.includes('/auth/'))return Response.json({id:'member'});
+ if(u.includes('workspace_members'))return Response.json([{workspace_owner_id:'owner'}]);
+ if(u.includes('/rest/v1/leads'))return Response.json([{business_name:'Empresa'}]);
+ attempts++;return new Response('quota',{status:429});
+ }});
+ const r=await call(h,input);assert.equal(r.statusCode,429);assert.equal(attempts,1);assert.match(r.body.error,/Cota/);
 });

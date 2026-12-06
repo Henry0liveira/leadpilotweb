@@ -79,15 +79,15 @@ export function mountStudio(root,id,leads){
   if(lead?.business_name==='Estabelecimento Google Maps'){status='Complete a ficha com dados próprios ou autorizados antes de gerar.';redraw();return;}
   const p=getProject(),prompt=formPrompt.trim()||(!p.html||rebuild?emptyPrompt:'');
   if(!prompt){status='Descreva a alteração que deseja realizar.';redraw();return;}
-  const leadId=selected,epoch=++requestId;busy=true;status='Gerando o demonstrativo…';redraw();
+  const leadId=selected,epoch=++requestId;busy=true;status=generationMode==='studio'?'Criando direção de arte com Gemini Flash-Lite…':'Gerando HTML autoral com Gemini…';redraw();
   try{
    const token=await accessToken();
    const response=await fetch('/api/site-studio',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({leadId,prompt,html:p.html,confirmed:true,mode:generationMode,style:designStyle,rebuild}),cache:'no-store',signal:AbortSignal.timeout(118000)});
    const data=await response.json().catch(()=>({}));
-   if(!response.ok||typeof data.html!=='string'||!data.html)throw Error(data.error||'Não foi possível gerar o site.');
+   if(!response.ok||typeof data.html!=='string'||!data.html)throw Error((data.error||'Não foi possível gerar o site.')+(data.diagnostic?' ['+data.diagnostic+']':''));
    if(epoch!==requestId||owner!==id||user()?.id!==id)return;
    projects.set(leadId,{html:data.html,history:[...p.history,p.html].slice(-6),cover:p.cover});
-   formPrompt='';tab='preview';status=persist()?(data.mode==='studio'?'Design Studio Premium gerado. Revise antes de apresentar.':'Site autoral gerado. Revise antes de apresentar.'):'Demonstrativo gerado, mas o armazenamento local está cheio.';
+   formPrompt='';tab='preview';status=persist()?(data.mode==='studio'?'Design Studio Premium gerado'+(data.model?' · '+data.model:'')+'. Revise antes de apresentar.':'Site autoral gerado. Revise antes de apresentar.'):'Demonstrativo gerado, mas o armazenamento local está cheio.';
   }catch(err){if(epoch===requestId&&owner===id)status=err.message||'Falha na geração.';}
   finally{if(epoch===requestId&&owner===id){busy=false;const current=root.querySelector('.site-studio');if(current&&user()?.id===id){current.outerHTML=studioMarkup(id,leads);mountStudio(root,id,leads);}}}
  };

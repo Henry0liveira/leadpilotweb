@@ -42,16 +42,21 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
    if(q.count>=15||(q.count&&t-q.last<4000))return res.status(429).json({error:'Limite temporário de gerações atingido.'});
    quotas.set(user.id,{start:q.start,count:q.count+1,last:t});
    const commercial=Object.fromEntries(['business_name','category','city'].map(k=>[k,String(leads[0][k]||'').slice(0,180)]));
-   const model=env.GEMINI_MODEL||'gemini-2.5-flash';
+   const studioModel=env.GEMINI_STUDIO_MODEL||'gemini-3.5-flash-lite';
+   const fallbackModel=env.GEMINI_STUDIO_FALLBACK_MODEL||'gemini-3.1-flash-lite';
+   const customModel=env.GEMINI_MODEL||'gemini-3.8-flash';
    const schema={type:'OBJECT',properties:{layout:{type:'STRING',enum:['editorial','modern','bold']},visual:{type:'STRING',enum:['architecture','energy','wellness','abstract']},accent:{type:'STRING'},eyebrow:{type:'STRING'},headline:{type:'STRING'},subtitle:{type:'STRING'},cta:{type:'STRING'},servicesHeading:{type:'STRING'},servicesIntro:{type:'STRING'},services:{type:'ARRAY',items:{type:'OBJECT',properties:{title:{type:'STRING'},description:{type:'STRING'}},required:['title','description']}},aboutHeading:{type:'STRING'},about:{type:'STRING'},principles:{type:'ARRAY',items:{type:'STRING'}},contactHeading:{type:'STRING'},contactText:{type:'STRING'}},required:['layout','visual','headline','subtitle','services','about']};
-   const call=async(messages,max_tokens,timeout,structured=false)=>{
+   const call=async(model,messages,max_tokens,timeout,format='html')=>{
     if(!/^gemini-[a-z0-9.-]+$/i.test(model))throw Error('invalid_model');
     const started=Date.now();
+    const structured=format!=='html';
+    const thinkingConfig=/^gemini-3\.(?:5|1)-flash-lite$/.test(model)?{thinkingLevel:'MINIMAL'}:/^gemini-3\.8-flash$/.test(model)?{thinkingLevel:'LOW'}:undefined;
+    console.info('[site-studio] request',JSON.stringify({model,format,timeout,max_tokens}));
     const response=await fetchImpl('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{
      method:'POST',headers:{'x-goog-api-key':geminiKey,'Content-Type':'application/json'},
-     body:JSON.stringify({systemInstruction:{parts:[{text:messages[0].content}]},contents:[{role:'user',parts:[{text:messages[1].content}]}],generationConfig:{maxOutputTokens:max_tokens,temperature:0.7,...(structured?{responseMimeType:'application/json',responseSchema:schema}:{})}}),signal:AbortSignal.timeout(timeout)
+     body:JSON.stringify({systemInstruction:{parts:[{text:messages[0].content}]},contents:[{role:'user',parts:[{text:messages[1].content}]}],generationConfig:{maxOutputTokens:max_tokens,temperature:0.7,...(thinkingConfig?{thinkingConfig}:{}),...(structured?{responseMimeType:'application/json',...(format==='schema'?{responseSchema:schema}:{})}:{})}}),signal:AbortSignal.timeout(timeout)
     });
-    console.info('[site-studio] upstream',JSON.stringify({provider:'gemini',status:response.status,elapsedMs:Date.now()-started}));
+    console.info('[site-studio] upstream',JSON.stringify({provider:'gemini',model,status:response.status,elapsedMs:Date.now()-started}));
     if(!response.ok){const error=new Error('upstream');error.status=response.status;throw error;}
     const data=await response.json();
     if(data.error){const error=new Error('upstream');error.status=Number(data.error.code)||502;throw error;}
@@ -59,7 +64,7 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
     const content=(candidate?.content?.parts||[]).filter(p=>!p.thought&&typeof p.text==='string').map(p=>p.text).join('');
     console.info('[site-studio] output',JSON.stringify({provider:'gemini',model,finish:String(candidate?.finishReason||'unknown').slice(0,30),contentLength:content.length,completionTokens:Number(data.usageMetadata?.candidatesTokenCount)||0,reasoningTokens:Number(data.usageMetadata?.thoughtsTokenCount)||0}));
     if(candidate?.finishReason==='MAX_TOKENS'&&!structured)throw Error('truncated');
-    if(!content)throw Error('empty_content');
+    if(!content){if(candidate?.finishReason==='MAX_TOKENS')throw Error('truncated');if(data.promptFeedback?.blockReason||candidate?.finishReason==='SAFETY')throw Error('blocked_content');throw Error('empty_content');}
     return {content,model:data.modelVersion||model};
    };
    const previous=!rebuild?readBlueprint(html):null;
@@ -67,35 +72,38 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
    const context={dados_comerciais:commercial,pedido:prompt.trim(),estilo:style,briefing_anterior:previous};
    const messages=mode==='studio'?[{role:'system',content:brief},{role:'user',content:JSON.stringify(context)}]:[{role:'system',content:system},{role:'user',content:JSON.stringify({dados_comerciais:commercial,pedido:prompt.trim(),html_anterior:rebuild?'':html})}];
    const errorResponse=err=>{
-    if(err.status===429)return res.status(429).json({error:'Limite da Gemini atingido. Tente novamente mais tarde.'});
+    if(err.status===429)return res.status(429).json({error:'Cota da API Gemini atingida (HTTP 429). Verifique os limites do projeto Google AI Studio.'});
     if(err.status&&err.status<500&&err.status!==408)return res.status(502).json({error:'Gemini recusou a geração (HTTP '+err.status+'). Confira a chave, permissões, cota e modelo.'});
     return null;
    };
    try{
     let result;
     if(mode==='custom'){
-     result=await call(messages,20000,90000);
+     result=await call(customModel,messages,20000,90000);
      const generated=extractHtml(result.content);
      if(generated.length<4000||!/<style(?:\s|>)/i.test(generated))throw Error('insufficient design');
-     return res.status(200).json({html:generated,mode:'custom'});
+     return res.status(200).json({html:generated,mode:'custom',model:result.model});
     }
     for(let i=0;i<2;i++){
      try{
       const repair=i===1?[{role:'system',content:'Retorne exclusivamente um objeto JSON válido. Obrigatório: headline (string), subtitle (string), services (array com pelo menos um objeto title e description). Opcional: layout, visual, accent, about, servicesHeading, cta. Use português e os dados fornecidos. Não invente serviços específicos não confirmados, clientes ou números. Sem HTML, sem comentários. Em edições preserve campos existentes.'},messages[1]]:messages;
-      result=await call(repair,i===0?8192:4096,i===0?45000:38000,true);
+      result=await call(i===0?studioModel:fallbackModel,repair,i===0?4096:3072,i===0?48000:40000,i===0?'schema':'json');
       const generated=renderBlueprint(result.content,commercial,{style,previous});
-      console.info('[site-studio] completed',JSON.stringify({mode:'studio',model:result.model||model}));
-      return res.status(200).json({html:generated,mode:'studio'});
+      console.info('[site-studio] completed',JSON.stringify({mode:'studio',model:result.model}));
+      return res.status(200).json({html:generated,mode:'studio',model:result.model,attempt:i+1});
      }catch(err){
       if(err.status&&err.status<500&&err.status!==408&&!(i===0&&[400,404,422].includes(err.status)))return errorResponse(err);
-      console.warn('[site-studio] design retry',JSON.stringify({attempt:i+1,reason:err.name==='TimeoutError'?'timeout':err.status?'upstream_'+err.status:/^(brief_[a-z_]+|empty_content|truncated)$/.test(err.message)?err.message:'invalid_output'}));
+      console.warn('[site-studio] design retry',JSON.stringify({attempt:i+1,model:i===0?studioModel:fallbackModel,reason:err.name==='TimeoutError'?'timeout':err.status?'upstream_'+err.status:/^(brief_[a-z_]+|empty_content|truncated|blocked_content)$/.test(err.message)?err.message:'invalid_output'}));
       if(i===1)throw err;
      }
     }
    }catch(err){
     const handled=errorResponse(err);if(handled)return handled;
     console.warn('[site-studio] failed',JSON.stringify({mode,reason:err.name==='TimeoutError'?'timeout':err.status?'upstream_'+err.status:'invalid_output'}));
-    return res.status(502).json({error:mode==='custom'?'O modo autoral não concluiu um site completo. Nenhum HTML simplificado foi entregue. Tente o Studio Premium ou outro modelo.':html?'A IA não concluiu o novo design. A versão anterior foi preservada.':'Gemini não entregou um briefing utilizável nas duas tentativas. Consulte o diagnóstico ou tente outro modelo compatível com JSON.',code:'GENERATION_RETRY_FAILED',diagnostic:/^(brief_[a-z_]+|empty_content|truncated)$/.test(err.message)?err.message:err.name==='TimeoutError'?'timeout':'upstream_or_invalid'});
+    const timedOut=err.name==='TimeoutError'||err.name==='AbortError';
+    const diagnostic=timedOut?'timeout':/^(brief_[a-z_]+|empty_content|truncated|blocked_content)$/.test(err.message)?err.message:err.status?'upstream_'+err.status:'upstream_or_invalid';
+    const error=timedOut?'O Gemini excedeu o tempo de resposta'+(mode==='studio'?' nos modelos Flash-Lite':' no modo autoral')+'.':diagnostic==='truncated'?'O Gemini atingiu o limite de tokens antes de terminar.':diagnostic==='blocked_content'?'O Gemini bloqueou a resposta. Revise a solicitação.':diagnostic==='empty_content'?'O Gemini retornou uma resposta vazia.':mode==='custom'?'O modo autoral não retornou um HTML completo e utilizável.':'O Gemini não retornou um briefing JSON utilizável.';
+    return res.status(timedOut?504:502).json({error:error+(html?' A versão anterior foi preservada.':''),code:'GENERATION_RETRY_FAILED',diagnostic,models:mode==='studio'?[studioModel,fallbackModel]:[customModel]});
    }
   }catch(e){return res.status(502).json({error:e?.name==='TimeoutError'?'A geração ultrapassou o tempo limite. Tente uma página menor.':'Não foi possível gerar um documento HTML completo. Tente novamente.'});}
  };
