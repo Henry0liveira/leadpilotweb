@@ -27,13 +27,3 @@ test('invalid details identifier rejected before upstream',async()=>{const r=res
 test('visible CRM places are resolved by batch only for owned references',async()=>{const r=res();let googleCalls=0;const fetchImpl=async(u,opt)=>{if(u.includes('/auth/'))return Response.json({id:'batch-member'});if(u.includes('workspace_members'))return Response.json([{user_id:'batch-member',workspace_owner_id:'owner'}]);if(u.includes('/rest/v1/leads'))return Response.json([{google_place_id:'ChIJabc'},{google_place_id:'ChIJxyz'}]);googleCalls++;return Response.json({id:u.split('/').at(-1),displayName:{text:'Nome real'},primaryTypeDisplayName:{text:'Arquitetura'}});};await createHandler({env,fetchImpl})({...req,body:{placeIds:['ChIJabc','ChIJxyz']}},r);assert.equal(r.code,200);assert.equal(r.data.places.length,2);assert.equal(r.data.places[0].name,'Nome real');assert.equal(googleCalls,2);});
 test('CRM batch rejects unowned references without Google request',async()=>{const r=res();await createHandler({env,fetchImpl:async u=>{if(u.includes('/auth/'))return Response.json({id:'foreign-member'});if(u.includes('workspace_members'))return Response.json([{user_id:'foreign-member',workspace_owner_id:'owner'}]);if(u.includes('/rest/v1/leads'))return Response.json([]);throw Error('unexpected Google request');}})({...req,body:{placeIds:['ChIJabc']}},r);assert.equal(r.code,403);});
 
-test('studio details resolves actual photo media in the same authenticated request',async()=>{
- const r=res();let mediaCalls=0;
- await createHandler({env,fetchImpl:async(u,o)=>{
- if(u.includes('/auth/'))return Response.json({id:'studio-photos-test'});
- if(u.includes('workspace_members'))return Response.json([{user_id:'studio-photos-test'}]);
- if(u.includes('/media?')){mediaCalls++;assert.equal(o.headers['X-Goog-Api-Key'],'fake-test');return Response.json({photoUri:'https://lh3.googleusercontent.com/p/photo'});}
- assert.ok(o.headers['X-Goog-FieldMask'].includes('photos'));return Response.json({id:'ChIJabc',displayName:{text:'Real'},photos:[{name:'places/ChIJabc/photos/PHOTOabc',authorAttributions:[{displayName:'Autor'}]}]});
- }})({...req,body:{placeId:'ChIJabc',studioDetails:true}},r);
- assert.equal(r.code,200);assert.equal(mediaCalls,1);assert.equal(r.data.place.photos[0].url,'https://lh3.googleusercontent.com/p/photo');assert.equal(r.data.place.photos[0].authorAttributions[0].displayName,'Autor');
-});

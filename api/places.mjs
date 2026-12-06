@@ -9,7 +9,7 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
   const {SUPABASE_URL:url,SUPABASE_PUBLISHABLE_KEY:key,GOOGLE_PLACES_API_KEY:google}=env;
   if(!url||!key||!google)return res.status(503).json({error:'Integração indisponível.'});
   try{
-   const {category,city,pageToken,limit=20,placeId,placeIds,studioDetails=false}=req.body||{};
+   const {category,city,pageToken,limit=20,placeId,placeIds}=req.body||{};
    const batch=placeIds!==undefined;
    const validId=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{5,200}$/.test(x);
    if(batch&&(!Array.isArray(placeIds)||!placeIds.length||placeIds.length>6||!placeIds.every(validId)||placeId!==undefined))return res.status(400).json({error:'Selecione até seis fichas válidas.'});
@@ -42,31 +42,9 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
    if(quota.count+limit/20>30||(quota.count&&time-quota.last<2500))return res.status(429).json({error:'Limite de consultas atingido. Aguarde antes de pesquisar novamente.'});
    limits.set(user.id,{start:quota.start,last:time,count:quota.count+limit/20});
    if(details){
-    const detailMask='id,displayName,formattedAddress,websiteUri,nationalPhoneNumber,internationalPhoneNumber,rating,userRatingCount,googleMapsUri,primaryTypeDisplayName,attributions';
-     const getDetails=mask=>fetchImpl('https://places.googleapis.com/v1/places/'+encodeURIComponent(placeId),{headers:{'X-Goog-Api-Key':google,'X-Goog-FieldMask':mask,'Accept-Language':'pt-BR'},signal:AbortSignal.timeout(10000)});
-     let r=await getDetails(detailMask+(studioDetails===true?',photos,reviews,regularOpeningHours':''));
-     let notice='';
-     if(studioDetails===true){console.info('[studio-places] details',JSON.stringify({status:r.status||200}));if(!r.ok&&[400,403].includes(r.status)){notice='A ficha completa foi recusada (HTTP '+r.status+'). Tentando ficha com fotos, sem avaliações completas.';r=await getDetails(detailMask+',photos');}}
-
+    const r=await fetchImpl('https://places.googleapis.com/v1/places/'+encodeURIComponent(placeId),{headers:{'X-Goog-Api-Key':google,'X-Goog-FieldMask':'id,displayName,formattedAddress,websiteUri,nationalPhoneNumber,internationalPhoneNumber,rating,userRatingCount,googleMapsUri,primaryTypeDisplayName,attributions'},signal:AbortSignal.timeout(10000)});
     if(!r.ok)return res.status(r.status===429?429:502).json({error:'Não foi possível consultar a ficha (HTTP '+r.status+').'});
-    const p=await r.json();
-     let photos=[];
-     if(studioDetails===true){
-      photos=(p.photos||[]).slice(0,6).map(x=>({name:x.name,googleMapsUri:x.googleMapsUri||null,authorAttributions:x.authorAttributions||[]}));
-      await Promise.allSettled(photos.slice(0,3).map(async x=>{
-       try{
-        if(typeof x.name!=='string'||!/^places\/[A-Za-z0-9_-]+\/photos\/[A-Za-z0-9_-]+$/.test(x.name))throw Error('invalid_photo_reference');
-        const media=await fetchImpl('https://places.googleapis.com/v1/'+x.name+'/media?maxWidthPx=1200&skipHttpRedirect=true',{headers:{'X-Goog-Api-Key':google},signal:AbortSignal.timeout(8000)});
-        console.info('[studio-places] photo',JSON.stringify({status:media.status||200}));
-        if(!media.ok){x.error='Google Photos HTTP '+media.status;return;}
-        const body=await media.json();const u=new URL(body.photoUri);
-        if(u.protocol!=='https:'||!/(^|\.)googleusercontent\.com$/.test(u.hostname))throw Error('invalid_photo_uri');
-        x.url=u.href;
-       }catch(e){x.error=e.name==='TimeoutError'?'Tempo limite da foto':'Foto não pôde ser exibida';console.warn('[studio-places] photo failed',JSON.stringify({reason:e.name==='TimeoutError'?'timeout':'invalid_or_unavailable'}));}
-      }));
-      console.info('[studio-places] result',JSON.stringify({photos:photos.length,loaded:photos.filter(x=>x.url).length,reviewCount:(p.reviews||[]).length}));
-     }
-     return res.status(200).json({place:{id:p.id,name:p.displayName?.text||'',category:p.primaryTypeDisplayName?.text||'',address:p.formattedAddress||'',phone:p.nationalPhoneNumber||p.internationalPhoneNumber||null,website:p.websiteUri||null,rating:p.rating??null,reviews:p.userRatingCount??null,maps:p.googleMapsUri||null,attributions:p.attributions||[],...(studioDetails===true?{photos,notice,reviewDetails:(p.reviews||[]).slice(0,5).map(x=>({rating:x.rating,googleMapsUri:x.googleMapsUri||null,text:x.text?.text||'',authorAttribution:x.authorAttribution||{},relativePublishTimeDescription:x.relativePublishTimeDescription||''})),hours:p.regularOpeningHours?.weekdayDescriptions||[]}: {})}});
+    const p=await r.json();return res.status(200).json({place:{id:p.id,name:p.displayName?.text||'',category:p.primaryTypeDisplayName?.text||'',address:p.formattedAddress||'',phone:p.nationalPhoneNumber||p.internationalPhoneNumber||null,website:p.websiteUri||null,rating:p.rating??null,reviews:p.userRatingCount??null,maps:p.googleMapsUri||null,attributions:p.attributions||[]}});
    }
    const places=[],seen=new Set();let cursor=pageToken||null,notice='';
    for(let i=0;i<limit/20;i++){
