@@ -18,8 +18,8 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
    if(!member.ok||!(await member.json()).some(x=>x.user_id===u.id))return res.status(403).json({error:'Acesso não autorizado.'});
    const t=now();for(const [id,q] of limits)if(t-q.start>3600000)limits.delete(id);
    const q=limits.get(u.id)||{start:t,count:0};if(q.count>=30)return res.status(429).json({error:'Limite de fotos atingido.'});limits.set(u.id,{...q,count:q.count+1});
-   const photo=await fetchImpl('https://places.googleapis.com/v1/'+name+'/media?maxWidthPx=640&skipHttpRedirect=true',{headers:{'X-Goog-Api-Key':google},signal:AbortSignal.timeout(10000)});
-   if(!photo.ok)return res.status(502).json({error:'Foto indisponível.'});
+   const photo=await fetchImpl('https://places.googleapis.com/v1/'+name+'/media?maxWidthPx=1200&skipHttpRedirect=true',{headers:{'X-Goog-Api-Key':google},signal:AbortSignal.timeout(10000)});
+   console.info('[studio-photo] media',JSON.stringify({status:photo.status||200}));if(!photo.ok)return res.status(502).json({error:'Google Photos recusou a consulta (HTTP '+photo.status+').'});
    const p=await photo.json();const uri=new URL(p.photoUri);
    if(uri.protocol!=='https:'||!/(^|\.)googleusercontent\.com$/.test(uri.hostname))throw Error('invalid photo url');
    return res.status(200).json({url:uri.href});

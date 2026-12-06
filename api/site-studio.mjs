@@ -31,21 +31,26 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
    const members=member.ok?await member.json():[];
    if(!members[0]?.workspace_owner_id)return res.status(403).json({error:'Acesso restrito à equipe LeadPilot.'});
    if(!geminiKey)return res.status(503).json({error:'GEMINI_API_KEY ainda não foi configurada na Vercel.'});
-   const query=new URLSearchParams({select:'business_name,category,city,phone,website_url',id:'eq.'+leadId,owner_id:'eq.'+members[0].workspace_owner_id,limit:'1'});
+   const query=new URLSearchParams({select:'business_name,category,city,phone,website_url,google_place_id',id:'eq.'+leadId,owner_id:'eq.'+members[0].workspace_owner_id,limit:'1'});
    const leadResponse=await fetchImpl(base+'/rest/v1/leads?'+query,{headers,signal:AbortSignal.timeout(7000)});
    const leads=leadResponse.ok?await leadResponse.json():[];
    if(!leads[0])return res.status(404).json({error:'Lead não encontrado no workspace.'});
-   if(leads[0].business_name==='Estabelecimento Google Maps')return res.status(400).json({error:'Complete a ficha do lead com dados próprios ou autorizados antes de gerar.'});
+   const referenceOnly=leads[0].business_name==='Estabelecimento Google Maps';
+   if(referenceOnly&&!leads[0].google_place_id)return res.status(400).json({error:'Referência sem Place ID. Vincule a ficha correta no Prospector.'});
+   if(referenceOnly&&mode==='custom')return res.status(400).json({error:'Use Studio Premium para a prévia com ficha ao vivo. HTML autoral requer dados próprios.'});
    const t=now();
    for(const [id,q] of quotas)if(t-q.start>=3600000)quotas.delete(id);
    const q=quotas.get(user.id)||{start:t,count:0,last:0};
    if(q.count>=15||(q.count&&t-q.last<4000))return res.status(429).json({error:'Limite temporário de gerações atingido.'});
    quotas.set(user.id,{start:q.start,count:q.count+1,last:t});
-   const commercial=Object.fromEntries(['business_name','category','city'].map(k=>[k,String(leads[0][k]||'').slice(0,180)]));
+   const commercial=referenceOnly?{business_name:'Marca a definir',category:'',city:''}:Object.fromEntries(['business_name','category','city'].map(k=>[k,String(leads[0][k]||'').slice(0,180)]));
+   const variation=[...leadId].reduce((acc,ch)=>((acc*31+ch.charCodeAt(0))>>>0),0);
+   const variants=['split','immersive','poster','magazine','stacked','offset'];
+   const direction=variants[(variation+(rebuild?Math.floor(now()/1000):0))%variants.length];
    const studioModel=env.GEMINI_STUDIO_MODEL||'gemini-3.5-flash-lite';
    const fallbackModel=env.GEMINI_STUDIO_FALLBACK_MODEL||'gemini-3.1-flash-lite';
    const customModel=env.GEMINI_MODEL||'gemini-3.8-flash';
-   const schema={type:'OBJECT',properties:{layout:{type:'STRING',enum:['editorial','modern','bold']},visual:{type:'STRING',enum:['architecture','energy','wellness','abstract']},accent:{type:'STRING'},eyebrow:{type:'STRING'},headline:{type:'STRING'},subtitle:{type:'STRING'},cta:{type:'STRING'},servicesHeading:{type:'STRING'},servicesIntro:{type:'STRING'},services:{type:'ARRAY',items:{type:'OBJECT',properties:{title:{type:'STRING'},description:{type:'STRING'}},required:['title','description']}},aboutHeading:{type:'STRING'},about:{type:'STRING'},principles:{type:'ARRAY',items:{type:'STRING'}},contactHeading:{type:'STRING'},contactText:{type:'STRING'}},required:['layout','visual','headline','subtitle','services','about']};
+   const schema={type:'OBJECT',properties:{layout:{type:'STRING',enum:['editorial','modern','bold']},visual:{type:'STRING',enum:['architecture','energy','wellness','abstract']},accent:{type:'STRING'},heroVariant:{type:'STRING',enum:['split','immersive','poster','magazine','stacked','offset']},serviceVariant:{type:'STRING',enum:['list','tiles','feature','columns']},sectionOrder:{type:'STRING',enum:['services-first','about-first','gallery-first']},typeStyle:{type:'STRING',enum:['serif','sans','mono']},eyebrow:{type:'STRING'},headline:{type:'STRING'},subtitle:{type:'STRING'},cta:{type:'STRING'},servicesHeading:{type:'STRING'},servicesIntro:{type:'STRING'},services:{type:'ARRAY',items:{type:'OBJECT',properties:{title:{type:'STRING'},description:{type:'STRING'}},required:['title','description']}},aboutHeading:{type:'STRING'},about:{type:'STRING'},principles:{type:'ARRAY',items:{type:'STRING'}},contactHeading:{type:'STRING'},contactText:{type:'STRING'}},required:['layout','visual','headline','subtitle','services','about']};
    const call=async(model,messages,max_tokens,timeout,format='html')=>{
     if(!/^gemini-[a-z0-9.-]+$/i.test(model))throw Error('invalid_model');
     const started=Date.now();
@@ -68,8 +73,8 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
     return {content,model:data.modelVersion||model};
    };
    const previous=!rebuild?readBlueprint(html):null;
-   const brief='Você é diretor de arte e copywriter sênior. Crie um briefing de design premium para uma landing page comercial. Retorne somente JSON com: layout (editorial, modern ou bold), visual (architecture, energy, wellness ou abstract), accent (blue, green, gold, violet, coral, sand ou lime), eyebrow, headline (até 100 caracteres, específico e memorável), subtitle (até 260), cta, servicesHeading, servicesIntro, services (3 a 6 objetos title e description, cada descrição até 200 caracteres), aboutHeading, about (até 500), principles (3 propostas de valor sem alegações factuais não confirmadas), contactHeading, contactText. Evite clichês e textos repetidos. Escolha composição coerente com segmento e pedido. Não invente portfólio, avaliações, clientes, certificações, telefone, endereço, preços, resultados ou fotos de projetos reais. Use apenas dados comerciais autorizados. Ao editar, mantenha campos não solicitados; ao refazer, proponha nova direção. Não gere HTML. O motor local implementa a direção visual.';
-   const context={dados_comerciais:commercial,pedido:prompt.trim(),estilo:style,briefing_anterior:previous};
+   const brief='Você é diretor de arte e copywriter sênior. Crie um briefing de design premium para uma landing page comercial. Retorne somente JSON com: layout (editorial, modern ou bold), visual (architecture, energy, wellness ou abstract), accent (blue, green, gold, violet, coral, sand ou lime), eyebrow, headline (até 100 caracteres, específico e memorável), subtitle (até 260), cta, servicesHeading, servicesIntro, services (3 a 6 objetos title e description, cada descrição até 200 caracteres), aboutHeading, about (até 500), principles (3 propostas de valor sem alegações factuais não confirmadas), contactHeading, contactText. Evite clichês e textos repetidos. Escolha composição coerente com segmento e pedido. Não invente portfólio, avaliações, clientes, certificações, telefone, endereço, preços, resultados ou fotos de projetos reais. Use apenas dados comerciais autorizados. Ao editar, mantenha campos não solicitados; ao refazer, proponha nova direção. Não gere HTML. O motor local implementa a direção visual. Inclua heroVariant (split, immersive, poster, magazine, stacked, offset), serviceVariant (list, tiles, feature, columns), sectionOrder (services-first, about-first, gallery-first) e typeStyle (serif, sans, mono). Planeje composições distintas e evite os mesmos blocos. Se os dados da empresa estiverem ausentes, gere apenas uma proposta conceitual, sem afirmar serviços reais ou fatos sobre a empresa.';
+   const context={dados_comerciais:commercial,pedido:prompt.trim(),estilo:style,briefing_anterior:previous,direcao_compositiva:previous&&!rebuild?previous.heroVariant||direction:direction,preview_conceitual:referenceOnly};
    const messages=mode==='studio'?[{role:'system',content:brief},{role:'user',content:JSON.stringify(context)}]:[{role:'system',content:system},{role:'user',content:JSON.stringify({dados_comerciais:commercial,pedido:prompt.trim(),html_anterior:rebuild?'':html})}];
    const errorResponse=err=>{
     if(err.status===429)return res.status(429).json({error:'Cota da API Gemini atingida (HTTP 429). Verifique os limites do projeto Google AI Studio.'});
@@ -88,9 +93,9 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
      try{
       const repair=i===1?[{role:'system',content:'Retorne exclusivamente um objeto JSON válido. Obrigatório: headline (string), subtitle (string), services (array com pelo menos um objeto title e description). Opcional: layout, visual, accent, about, servicesHeading, cta. Use português e os dados fornecidos. Não invente serviços específicos não confirmados, clientes ou números. Sem HTML, sem comentários. Em edições preserve campos existentes.'},messages[1]]:messages;
       result=await call(i===0?studioModel:fallbackModel,repair,i===0?4096:3072,i===0?48000:40000,i===0?'schema':'json');
-      const generated=renderBlueprint(result.content,{...commercial,phone:leads[0].phone,website_url:leads[0].website_url},{style,previous});
+      const generated=renderBlueprint(result.content,{...commercial,phone:referenceOnly?null:leads[0].phone,website_url:referenceOnly?null:leads[0].website_url},{style,previous,direction,referenceOnly});
       console.info('[site-studio] completed',JSON.stringify({mode:'studio',model:result.model}));
-      return res.status(200).json({html:generated,mode:'studio',model:result.model,attempt:i+1});
+      return res.status(200).json({html:generated,mode:'studio',model:result.model,attempt:i+1,referenceOnly});
      }catch(err){
       if(err.status&&err.status<500&&err.status!==408&&!(i===0&&[400,404,422].includes(err.status)))return errorResponse(err);
       console.warn('[site-studio] design retry',JSON.stringify({attempt:i+1,model:i===0?studioModel:fallbackModel,reason:err.name==='TimeoutError'?'timeout':err.status?'upstream_'+err.status:/^(brief_[a-z_]+|empty_content|truncated|blocked_content)$/.test(err.message)?err.message:'invalid_output'}));

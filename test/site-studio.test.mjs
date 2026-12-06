@@ -130,3 +130,20 @@ test('Gemini quota failure is not retried across models',async()=>{
 });
 
 test('premium render includes licensed gallery hook and independently supplied contact',async()=>{const {renderBlueprint}=await import('../api/site-studio-blueprint.mjs');const page=renderBlueprint(JSON.stringify(spec),{business_name:'Empresa',category:'Arquitetura',phone:'+55 12 99999-1234',website_url:'https://example.com'});assert.match(page,/data-lp-gallery-grid/);assert.match(page,/href="tel:\+5512999991234"/);assert.match(page,/https:\/\/example.com/);assert.ok(!renderBlueprint(JSON.stringify(spec),{business_name:'Empresa',website_url:'javascript:alert(1)'}).includes('javascript:alert(1)'));});
+
+test('Maps reference generates a concept without requiring a manual business form or sending Maps facts',async()=>{
+ const handler=createHandler({env,fetchImpl:async(u,o)=>{
+ if(u.includes('/auth/'))return Response.json({id:'member'});
+ if(u.includes('workspace_members'))return Response.json([{workspace_owner_id:'owner'}]);
+ if(u.includes('/rest/v1/leads'))return Response.json([{business_name:'Estabelecimento Google Maps',google_place_id:'ChIJabc',phone:'PRIVATE',category:'PRIVATE'}]);
+ const body=JSON.parse(o.body);assert.ok(!JSON.stringify(body).includes('PRIVATE'));assert.ok(!JSON.stringify(body).includes('ChIJabc'));return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(spec)}]}}]});
+ }});
+ const r=await call(handler,input);assert.equal(r.statusCode,200);assert.equal(r.body.referenceOnly,true);assert.match(r.body.html,/data-lp-brand/);assert.ok(!r.body.html.includes('PRIVATE'));
+});
+test('premium layouts allow distinct composition and section order',async()=>{
+ const {renderBlueprint,readBlueprint}=await import('../api/site-studio-blueprint.mjs');
+ for(const variant of ['split','immersive','poster','magazine','stacked','offset']){
+ const html=renderBlueprint(JSON.stringify({...spec,heroVariant:variant,serviceVariant:'columns',sectionOrder:'about-first'}),{business_name:'Empresa'});
+ assert.match(html,new RegExp('data-hero="'+variant+'"'));assert.match(html,/data-services="columns"/);assert.match(html,/data-order="about-first"/);assert.equal(readBlueprint(html).heroVariant,variant);
+ }
+});
