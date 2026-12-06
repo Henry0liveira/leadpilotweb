@@ -128,3 +128,5 @@ test('Gemini quota failure is not retried across models',async()=>{
  }});
  const r=await call(h,input);assert.equal(r.statusCode,429);assert.equal(attempts,1);assert.match(r.body.error,/Cota/);
 });
+
+test('premium render includes licensed gallery hook and independently supplied contact',async()=>{const {renderBlueprint}=await import('../api/site-studio-blueprint.mjs');const page=renderBlueprint(JSON.stringify(spec),{business_name:'Empresa',category:'Arquitetura',phone:'+55 12 99999-1234',website_url:'https://example.com'});assert.match(page,/data-lp-gallery-grid/);assert.match(page,/href="tel:\+5512999991234"/);assert.match(page,/https:\/\/example.com/);assert.ok(!renderBlueprint(JSON.stringify(spec),{business_name:'Empresa',website_url:'javascript:alert(1)'}).includes('javascript:alert(1)'));});

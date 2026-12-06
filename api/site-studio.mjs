@@ -31,7 +31,7 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
    const members=member.ok?await member.json():[];
    if(!members[0]?.workspace_owner_id)return res.status(403).json({error:'Acesso restrito à equipe LeadPilot.'});
    if(!geminiKey)return res.status(503).json({error:'GEMINI_API_KEY ainda não foi configurada na Vercel.'});
-   const query=new URLSearchParams({select:'business_name,category,city',id:'eq.'+leadId,owner_id:'eq.'+members[0].workspace_owner_id,limit:'1'});
+   const query=new URLSearchParams({select:'business_name,category,city,phone,website_url',id:'eq.'+leadId,owner_id:'eq.'+members[0].workspace_owner_id,limit:'1'});
    const leadResponse=await fetchImpl(base+'/rest/v1/leads?'+query,{headers,signal:AbortSignal.timeout(7000)});
    const leads=leadResponse.ok?await leadResponse.json():[];
    if(!leads[0])return res.status(404).json({error:'Lead não encontrado no workspace.'});
@@ -88,7 +88,7 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
      try{
       const repair=i===1?[{role:'system',content:'Retorne exclusivamente um objeto JSON válido. Obrigatório: headline (string), subtitle (string), services (array com pelo menos um objeto title e description). Opcional: layout, visual, accent, about, servicesHeading, cta. Use português e os dados fornecidos. Não invente serviços específicos não confirmados, clientes ou números. Sem HTML, sem comentários. Em edições preserve campos existentes.'},messages[1]]:messages;
       result=await call(i===0?studioModel:fallbackModel,repair,i===0?4096:3072,i===0?48000:40000,i===0?'schema':'json');
-      const generated=renderBlueprint(result.content,commercial,{style,previous});
+      const generated=renderBlueprint(result.content,{...commercial,phone:leads[0].phone,website_url:leads[0].website_url},{style,previous});
       console.info('[site-studio] completed',JSON.stringify({mode:'studio',model:result.model}));
       return res.status(200).json({html:generated,mode:'studio',model:result.model,attempt:i+1});
      }catch(err){

@@ -144,7 +144,7 @@ function whatsappNumber(lead){
   return whatsappPhone(lead?.whatsapp_phone)||whatsappPhone(lead?.phone)||whatsappPhone(liveCrmDetails.get(lead?.google_place_id)?.phone)||'';
 }
 
-let liveCrmDetails=new Map(),liveCrmOwner=null,liveCrmBusy=false,liveCrmEpoch=0;
+let liveCrmDetails=new Map(),liveCrmOwner=null,liveCrmBusy=false,liveCrmEpoch=0,liveObserver=null,liveTimer=null,liveAttempted=new Set();
 async function loadCrmDetails(id){
  const uid=state.me?.id;if(!uid||state.view!=='crm'||liveCrmBusy)return;
  const lead=chosenLeads().find(l=>l.id===id&&l.google_place_id&&l.business_name===REFERENCE_NAME);
@@ -154,12 +154,31 @@ async function loadCrmDetails(id){
  catch(e){if(epoch===liveCrmEpoch)toast(e.message||'Falha ao consultar ficha.',true);}
  finally{if(epoch===liveCrmEpoch){liveCrmBusy=false;if(state.view==='crm')render();}}
 }
+function observeCrmCards(root){
+ if(liveObserver)liveObserver.disconnect();
+ if(state.view!=='crm'||state.modal||!state.me||liveCrmBusy||liveTimer)return;
+ const uid=state.me.id,epoch=liveCrmEpoch;
+ const candidates=[...root.querySelectorAll('[data-live-place]')].filter(el=>{const l=leadOf(el.dataset.livePlace);return l?.google_place_id&&!liveCrmDetails.has(l.google_place_id)&&!liveAttempted.has(l.google_place_id);});
+ if(!candidates.length)return;
+ const visible=new Set();
+ const run=async()=>{
+  liveTimer=null;if(state.view!=='crm'||state.me?.id!==uid||epoch!==liveCrmEpoch||liveCrmBusy||state.modal)return;
+  const ids=[...visible].slice(0,6);if(!ids.length)return;
+  ids.forEach(x=>liveAttempted.add(x));liveCrmBusy=true;
+  try{const token=await accessToken();const response=await fetch('/api/places',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({placeIds:ids}),cache:'no-store'});const data=await response.json();if(!response.ok)throw Error(data.error||'Fichas indisponíveis.');if(epoch===liveCrmEpoch&&state.me?.id===uid&&state.view==='crm')for(const p of data.places||[])liveCrmDetails.set(p.id,p);}
+  catch(e){if(epoch===liveCrmEpoch&&state.view==='crm')toast(e.message||'Falha ao consultar as fichas.',true);}
+  finally{if(epoch===liveCrmEpoch){liveCrmBusy=false;if(state.view==='crm'&&!state.modal)render();}}
+ };
+ if(typeof IntersectionObserver==='undefined')return;
+ liveObserver=new IntersectionObserver(entries=>{for(const entry of entries){const l=leadOf(entry.target.dataset.livePlace);if(!l?.google_place_id)continue;if(entry.isIntersecting)visible.add(l.google_place_id);else visible.delete(l.google_place_id);}if(visible.size&&!liveTimer&&!liveCrmBusy)liveTimer=setTimeout(run,2600);},{threshold:0.05});
+ candidates.forEach(el=>liveObserver.observe(el));
+}
 function crm(){
-  const pipeline=chosenLeads().map(l=>{const p=liveCrmDetails.get(l.google_place_id);return l.business_name===REFERENCE_NAME?{...l,referenceOnly:true,...(p?{business_name:p.name||l.business_name,phone:p.phone||null,livePlace:p}:{})}:l;});
+  const pipeline=chosenLeads().map(l=>{const p=liveCrmDetails.get(l.google_place_id);return l.business_name===REFERENCE_NAME?{...l,referenceOnly:true,...(p?{business_name:p.name||l.business_name,category:p.category||l.category,phone:p.phone||null,livePlace:p}:{})}:l;});
   return `<div class="lead-quick-actions"><button type="button" class="btn primary" data-open-lead>${icon('plus',17)} Criar lead manual</button><span>Cadastre um estabelecimento diretamente no CRM.</span></div><div class="crm-intro"><div class="crm-intro-copy">${icon('kanban',19)} <span>Arraste os cards entre as colunas ou abra o lead para editar a etapa.</span></div><span>${pipeline.length} leads selecionados</span></div>
     <div class="kanban-scroll"><div class="kanban-board">${STAGES.map(([stage,title],idx)=>{
       const items=pipeline.filter(l=>l.pipeline_stage===stage);
-      return `<section class="kanban-column" data-drop-stage="${stage}"><div class="column-head"><span class="stage-marker stage-${idx}"></span><h3>${title}</h3><span class="column-count">${items.length}</span></div><div class="column-cards">${items.map(l=>`<article class="pipeline-card" draggable="true" data-drag-lead="${l.id}"><div class="pipeline-card-head"><div class="tiny-company">${esc(initials(l.business_name))}</div>${l.lead_score!==null?badge('Score '+l.lead_score,'soft'):''}</div><h4>${esc(truncate(l.business_name,36))}</h4>${l.referenceOnly?`<button type="button" class="btn outline small" data-live-place="${l.id}" ${liveCrmBusy?'disabled':''}>${l.livePlace?'Atualizar ficha':'Consultar ficha Google Maps'}</button>`:''}${l.google_place_id&&l.livePlace?`<small>Google Maps · ficha ao vivo</small><p>${esc(l.livePlace.phone||'Telefone não informado')}</p><p>${esc(l.livePlace.address||'Endereço não informado')}</p>${(l.livePlace.attributions||[]).map(a=>`<small>${esc(a.provider||'')}</small>`).join('')}${l.livePlace.maps?`<a href="https://www.google.com/maps/search/?api=1&query=Google&query_place_id=${encodeURIComponent(l.google_place_id)}" target="_blank" rel="noopener noreferrer">Abrir ficha</a>`:''}`:''}<p>${esc(l.category||'Empresa')} ${l.city?' · '+esc(l.city):''}</p>${l.contact_id?`<div class="lead-match-chip">${icon('link',13)} WhatsApp relacionado</div>`:''}${whatsappNumber(l)?`<a class="btn outline small" href="${esc(whatsappContactLink(whatsappNumber(l)))}" target="_blank" rel="noopener noreferrer">${icon('messages',14)} Abrir WhatsApp</a>`:''}<button type="button" class="btn outline small lead-draft-button" data-message-lead="${l.id}">${icon('spark',14)} Gerar mensagem com IA</button><button type="button" class="btn outline small" data-site-lead="${esc(l.id)}">${icon('spark',14)} Criar site com IA</button><div class="pipeline-footer">${l.phone?`<span>${icon('messages',14)} WhatsApp / telefone</span>`:`<span>${icon('clock',14)} Sem telefone</span>`}<button type="button" data-edit-lead="${l.id}" class="tiny-action" title="Editar lead" aria-label="Editar ${esc(l.business_name)}">${icon('arrow',16)}</button><button type="button" data-delete-lead="${l.id}" class="tiny-action delete-lead-btn" title="Excluir lead" aria-label="Excluir ${esc(l.business_name)}">${icon('trash',16)}</button></div></article>`).join('')}${items.length?'':`<div class="kanban-empty">Arraste leads para esta etapa</div>`}</div></section>`;
+      return `<section class="kanban-column" data-drop-stage="${stage}"><div class="column-head"><span class="stage-marker stage-${idx}"></span><h3>${title}</h3><span class="column-count">${items.length}</span></div><div class="column-cards">${items.map(l=>`<article class="pipeline-card" draggable="true" data-drag-lead="${l.id}"><div class="pipeline-card-head"><div class="tiny-company">${esc(initials(l.business_name))}</div>${l.lead_score!==null?badge('Score '+l.lead_score,'soft'):''}</div><h4>${esc(truncate(l.referenceOnly&&!l.livePlace?(liveAttempted.has(l.google_place_id)&&!liveCrmBusy?'Ficha Google Maps indisponível':'Consultando empresa…'):l.business_name,52))}</h4>${l.referenceOnly?`<button type="button" class="btn outline small" data-live-place="${l.id}" ${liveCrmBusy?'disabled':''}>${l.livePlace?'Atualizar ficha':'Consultar ficha Google Maps'}</button>`:''}${l.google_place_id&&l.livePlace?`<small>Google Maps · ficha ao vivo</small><p>${esc(l.livePlace.phone||'Telefone não informado')}</p><p>${esc(l.livePlace.address||'Endereço não informado')}</p>${(l.livePlace.attributions||[]).map(a=>`<small>${esc(a.provider||'')}</small>`).join('')}${l.livePlace.maps?`<a href="https://www.google.com/maps/search/?api=1&query=Google&query_place_id=${encodeURIComponent(l.google_place_id)}" target="_blank" rel="noopener noreferrer">Abrir ficha</a>`:''}`:''}<p>${esc(l.category||'Empresa')} ${l.city?' · '+esc(l.city):''}</p>${l.contact_id?`<div class="lead-match-chip">${icon('link',13)} WhatsApp relacionado</div>`:''}${whatsappNumber(l)?`<a class="btn outline small" href="${esc(whatsappContactLink(whatsappNumber(l)))}" target="_blank" rel="noopener noreferrer">${icon('messages',14)} Abrir WhatsApp</a>`:''}<button type="button" class="btn outline small lead-draft-button" data-message-lead="${l.id}">${icon('spark',14)} Gerar mensagem com IA</button><button type="button" class="btn outline small" data-site-lead="${esc(l.id)}">${icon('spark',14)} Criar site com IA</button><div class="pipeline-footer">${l.phone?`<span>${icon('messages',14)} WhatsApp / telefone</span>`:`<span>${icon('clock',14)} Sem telefone</span>`}<button type="button" data-edit-lead="${l.id}" class="tiny-action" title="Editar lead" aria-label="Editar ${esc(l.business_name)}">${icon('arrow',16)}</button><button type="button" data-delete-lead="${l.id}" class="tiny-action delete-lead-btn" title="Excluir lead" aria-label="Excluir ${esc(l.business_name)}">${icon('trash',16)}</button></div></article>`).join('')}${items.length?'':`<div class="kanban-empty">Arraste leads para esta etapa</div>`}</div></section>`;
     }).join('')}</div></div>${pipeline.length?'':`<div class="empty-cta">${empty('Seu CRM começa com um lead','Crie um lead manualmente ou selecione os que importou na aba Prospecção.','kanban')}<button class="btn primary" data-open-lead>${icon('plus',16)} Adicionar primeiro lead</button></div>`}`;
 }
 function prospects(){
@@ -218,13 +237,14 @@ function modalHtml(){
 }
 function page(){switch(state.view){case 'inbox':return inbox();case 'insights':return insights();case 'crm':return crm();case 'prospects':return placesMarkup()+prospects();case 'tasks':return tasks();case 'contacts':return contacts();case 'sites':return studioMarkup(state.me.id,state.data.leads);default:return overview();}}
 function render(){
-  if(liveCrmOwner!==state.me?.id){liveCrmOwner=state.me?.id;liveCrmDetails.clear();liveCrmEpoch++;liveCrmBusy=false;}
-  if(state.view!=='crm'&&(liveCrmDetails.size||liveCrmBusy)){liveCrmDetails.clear();liveCrmEpoch++;liveCrmBusy=false;}
+  if(liveCrmOwner!==state.me?.id){liveCrmOwner=state.me?.id;liveCrmDetails.clear();liveAttempted.clear();liveObserver?.disconnect();if(liveTimer)clearTimeout(liveTimer);liveTimer=null;liveCrmEpoch++;liveCrmBusy=false;}
+  if(state.view!=='crm'&&(liveCrmDetails.size||liveCrmBusy||liveAttempted.size||liveTimer||liveObserver)){liveCrmDetails.clear();liveAttempted.clear();liveObserver?.disconnect();liveObserver=null;if(liveTimer)clearTimeout(liveTimer);liveTimer=null;liveCrmEpoch++;liveCrmBusy=false;}
   setPlacesContext(state.me?.id||null,state.view,render,refresh);
   const root=$('#app');if(!root)return;
   if(!state.ready){root.innerHTML='<div class="app-boot"><div class="boot-mark">✦</div><p>Preparando seu workspace…</p></div>';return;}
   if(!state.me){resetStudio();root.innerHTML=loginHtml();return;}
   root.innerHTML=shell(page());
+  if(state.view==='crm')observeCrmCards(root);
   if(state.view==='sites')mountStudio(root,state.me.id,state.data.leads);
   if(state.modal){const dialog=$('.modal'); if(dialog){dialog.scrollTop=0;dialog.querySelector('input:not([type="hidden"])')?.focus({preventScroll:true});}}
 }
