@@ -6,4 +6,4 @@ Configure OPENROUTER_API_KEY como variável sensível no projeto Vercel leadpilo
 
 Testes: npm test (inclui testes com respostas simuladas). A API real precisa de chave válida e teste autenticado.
 
-Geração: primeira tentativa HTML compacto (4500 tokens, 45 s); se houver timeout, saída inválida ou falha transitória, segunda tentativa de 38 s. Para sites novos a segunda tentativa solicita JSON (1400 tokens) e renderiza componentes locais; para edições, tenta HTML compacto e preserva o anterior se falhar. Não há troca automática para modelo pago. Logs registram apenas estado, duração e modelo, nunca prompts ou chaves.
+Geração: Studio Premium é o padrão e solicita briefing JSON de direção de arte em vez de código compacto. Três composições, quatro ilustrações vetoriais conceituais, conteúdo dinâmico, menu responsivo e foto de capa própria (até 1 MB, local ao navegador, incluída no HTML exportado). A IA recebe o briefing anterior para edições. O modo autoral opcional solicita HTML livre de até 11000 tokens; não há fallback para HTML reduzido. O modo autoral pode exceder o tempo do provedor gratuito. Não publica automaticamente nem usa imagens de terceiros.
