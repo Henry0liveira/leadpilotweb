@@ -4,7 +4,7 @@ import {extractHtml,createHandler} from '../api/site-studio.mjs';
 const html='<!DOCTYPE html><html><head><title>Demo</title></head><body>Demo</body></html>';
 const spec={layout:'editorial',visual:'architecture',headline:'Espaços com propósito',subtitle:'Conheça a proposta',services:[{title:'Projetos',description:'Planejamento de ambientes'},{title:'Interiores',description:'Soluções para espaços'},{title:'Consultoria',description:'Orientação personalizada'}],accent:'sand',about:'Uma proposta de arquitetura.'};
 const id='12345678-1234-1234-1234-123456789012';
-const env={SUPABASE_URL:'https://example.supabase.co',SUPABASE_PUBLISHABLE_KEY:'public',OPENROUTER_API_KEY:'test-secret'};
+const env={SUPABASE_URL:'https://example.supabase.co',SUPABASE_PUBLISHABLE_KEY:'public',GEMINI_API_KEY:'test-secret'};
 const call=async(handler,body={},authorization='Bearer token')=>{
  const response={statusCode:0,body:null,setHeader(){},status(n){this.statusCode=n;return this;},json(v){this.body=v;return this;}};
  await handler({method:'POST',headers:{authorization},body},response);return response;
@@ -12,21 +12,21 @@ const call=async(handler,body={},authorization='Bearer token')=>{
 const input={leadId:id,prompt:'Crie um site',confirmed:true};
 test('extracts complete HTML and rejects truncated output',()=>{assert.equal(extractHtml('~~~html\n'+html+'\n~~~'),html);assert.throws(()=>extractHtml('<html><body>'));});
 test('requires session and consent without calling provider',async()=>{const handler=createHandler({env,fetchImpl:async()=>{throw Error('unexpected');}});assert.equal((await call(handler,input,'')).statusCode,401);assert.equal((await call(handler,{...input,confirmed:false})).statusCode,400);});
-test('checks membership and owned lead, sends only allowed fields to OpenRouter',async()=>{
+test('checks membership and owned lead, sends only allowed fields to Gemini',async()=>{
  const requests=[];const handler=createHandler({env,fetchImpl:async(url,options)=>{
  requests.push({url:String(url),options});
  if(String(url).endsWith('/auth/v1/user'))return Response.json({id:'member'});
  if(String(url).includes('workspace_members'))return Response.json([{workspace_owner_id:'owner'}]);
  if(String(url).includes('/rest/v1/leads'))return Response.json([{business_name:'Empresa',category:'Arquitetura',city:'Taubaté',phone:'PRIVATE',notes:'PRIVATE'}]);
- return Response.json({choices:[{message:{content:JSON.stringify(spec)},finish_reason:'stop'}]});
+ return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(spec)}]},finishReason:'STOP'}]});
  }});
  const res=await call(handler,input);assert.equal(res.statusCode,200);assert.match(res.body.html,/LP_DESIGN_V2/);assert.match(res.body.html,/Espaços com propósito/);assert.match(requests[2].url,/owner_id=eq.owner/);
- assert.equal(requests[3].url,'https://openrouter.ai/api/v1/chat/completions');
- const body=JSON.parse(requests[3].options.body);assert.equal(body.model,'openrouter/free');assert.ok(!JSON.stringify(body).includes('PRIVATE'));assert.equal(requests[3].options.headers.Authorization,'Bearer test-secret');
+ assert.equal(requests[3].url,'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent');
+ const body=JSON.parse(requests[3].options.body);assert.equal(body.generationConfig.responseMimeType,'application/json');assert.ok(!JSON.stringify(body).includes('PRIVATE'));assert.equal(requests[3].options.headers['x-goog-api-key'],'test-secret');
 });
 test('blocks nonmembers, missing key, inaccessible and reference-only leads',async()=>{
  for(const [member,key,leads,expected] of [[[],true,[],403],[[{workspace_owner_id:'owner'}],false,[],503],[[{workspace_owner_id:'owner'}],true,[],404],[[{workspace_owner_id:'owner'}],true,[{business_name:'Estabelecimento Google Maps'}],400]]){
- const h=createHandler({env:{...env,OPENROUTER_API_KEY:key?'test':''},fetchImpl:async u=>{if(u.includes('/auth/'))return Response.json({id:'member'});if(u.includes('workspace_members'))return Response.json(member);if(u.includes('/rest/v1/leads'))return Response.json(leads);throw Error('provider should not run');}});
+ const h=createHandler({env:{...env,GEMINI_API_KEY:key?'test':''},fetchImpl:async u=>{if(u.includes('/auth/'))return Response.json({id:'member'});if(u.includes('workspace_members'))return Response.json(member);if(u.includes('/rest/v1/leads'))return Response.json(leads);throw Error('provider should not run');}});
  assert.equal((await call(h,input)).statusCode,expected);
  }
 });
@@ -41,9 +41,9 @@ test('timeout retries with premium blueprint for a new site',async()=>{
  if(u.includes('workspace_members'))return Response.json([{workspace_owner_id:'owner'}]);
  if(u.includes('/rest/v1/leads'))return Response.json([{business_name:'Empresa <teste>',category:'Arquitetura'}]);
  const b=JSON.parse(o.body);attempts++;
- if(attempts===1){assert.equal(b.max_tokens,3600);assert.equal(b.response_format.type,'json_object');assert.equal(b.provider.require_parameters,true);throw new DOMException('timeout','TimeoutError');}
- assert.equal(b.max_tokens,2300);assert.equal(b.model,'openrouter/free');
- return Response.json({choices:[{message:{content:JSON.stringify(spec)}}]});
+ if(attempts===1){assert.equal(b.generationConfig.maxOutputTokens,8192);assert.equal(b.generationConfig.responseMimeType,'application/json');assert.ok(b.generationConfig.responseSchema);throw new DOMException('timeout','TimeoutError');}
+ assert.equal(b.generationConfig.maxOutputTokens,4096);
+ return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(spec)}]}}]});
  }});
  const r=await call(h,input);assert.equal(attempts,2);assert.equal(r.statusCode,200);assert.equal(r.body.mode,'studio');assert.match(r.body.html,/Espaços com propósito/);assert.match(r.body.html,/Empresa &lt;teste&gt;/);assert.ok(!r.body.html.includes('Empresa <teste>'));
 });
@@ -73,7 +73,7 @@ test('custom mode does not silently return a tiny generic page',async()=>{
  if(u.includes('/auth/'))return Response.json({id:'member'});
  if(u.includes('workspace_members'))return Response.json([{workspace_owner_id:'owner'}]);
  if(u.includes('/rest/v1/leads'))return Response.json([{business_name:'Empresa'}]);
- return Response.json({choices:[{message:{content:html}}]});
+ return Response.json({candidates:[{content:{parts:[{text:html}]}}]});
  }});
  const r=await call(h,{...input,mode:'custom'});assert.equal(r.statusCode,502);assert.equal(r.body.html,undefined);
 });
@@ -93,10 +93,17 @@ test('invalid first response receives a different structured repair prompt',asyn
  if(u.includes('workspace_members'))return Response.json([{workspace_owner_id:'owner'}]);
  if(u.includes('/rest/v1/leads'))return Response.json([{business_name:'Empresa'}]);
  const body=JSON.parse(o.body);attempts++;
- assert.equal(body.response_format.type,'json_object');
- if(attempts===1)return Response.json({model:'mock',choices:[{message:{content:'texto inválido'},finish_reason:'stop'}]});
- assert.match(body.messages[0].content,/Obrigatório/);
- return Response.json({choices:[{message:{content:[{type:'text',text:JSON.stringify({title:'Título',subtitle:'Texto',services:[{name:'Serviço'}]})}]}}]});
+ assert.equal(body.generationConfig.responseMimeType,'application/json');
+ if(attempts===1)return Response.json({modelVersion:'mock',candidates:[{content:{parts:[{text:'texto inválido'}]},finishReason:'STOP'}]});
+ assert.match(body.systemInstruction.parts[0].text,/Obrigatório/);
+ return Response.json({candidates:[{content:{parts:[{thought:true,text:'internal'},{text:JSON.stringify({title:'Título',subtitle:'Texto',services:[{name:'Serviço'}]})}]}}]});
  }});
  const r=await call(handler,input);assert.equal(attempts,2);assert.equal(r.statusCode,200);assert.match(r.body.html,/Título/);
+});
+
+test('photo endpoint authenticates and rejects arbitrary urls',async()=>{
+ const {createHandler:createPhoto}=await import('../api/studio-place-photo.mjs');
+ const h=createPhoto({env:{...env,GOOGLE_PLACES_API_KEY:'maps-secret'},fetchImpl:async u=>{if(u.includes('/auth/'))return Response.json({id:'member'});if(u.includes('workspace_members'))return Response.json([{user_id:'member'}]);return Response.json({photoUri:'https://lh3.googleusercontent.com/p/example'});}});
+ assert.equal((await call(h,{name:'https://evil.example/'})).statusCode,400);
+ const res=await call(h,{name:'places/ABCDE/photos/FGHIJ'});assert.equal(res.statusCode,200);assert.match(res.body.url,/googleusercontent/);
 });

@@ -9,7 +9,7 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
   const {SUPABASE_URL:url,SUPABASE_PUBLISHABLE_KEY:key,GOOGLE_PLACES_API_KEY:google}=env;
   if(!url||!key||!google)return res.status(503).json({error:'Integração indisponível.'});
   try{
-   const {category,city,pageToken,limit=20,placeId}=req.body||{};
+   const {category,city,pageToken,limit=20,placeId,studioDetails=false}=req.body||{};
    const details=placeId!==undefined;
    if(details&&(typeof placeId!=='string'||!/^[A-Za-z0-9_-]{5,200}$/.test(placeId)))return res.status(400).json({error:'Identificador inválido.'});
    if(![20,40,60].includes(limit))return res.status(400).json({error:'Limite inválido.'});
@@ -26,9 +26,9 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
    if(quota.count+limit/20>30||(quota.count&&time-quota.last<2500))return res.status(429).json({error:'Limite de consultas atingido. Aguarde antes de pesquisar novamente.'});
    limits.set(user.id,{start:quota.start,last:time,count:quota.count+limit/20});
    if(details){
-    const r=await fetchImpl('https://places.googleapis.com/v1/places/'+encodeURIComponent(placeId),{headers:{'X-Goog-Api-Key':google,'X-Goog-FieldMask':'id,displayName,formattedAddress,websiteUri,nationalPhoneNumber,internationalPhoneNumber,rating,userRatingCount,googleMapsUri,attributions'},signal:AbortSignal.timeout(10000)});
+    const r=await fetchImpl('https://places.googleapis.com/v1/places/'+encodeURIComponent(placeId),{headers:{'X-Goog-Api-Key':google,'X-Goog-FieldMask':'id,displayName,formattedAddress,websiteUri,nationalPhoneNumber,internationalPhoneNumber,rating,userRatingCount,googleMapsUri,attributions'+(studioDetails===true?',photos,reviews,regularOpeningHours':'')},signal:AbortSignal.timeout(10000)});
     if(!r.ok)return res.status(r.status===429?429:502).json({error:'Não foi possível consultar a ficha (HTTP '+r.status+').'});
-    const p=await r.json();return res.status(200).json({place:{id:p.id,name:p.displayName?.text||'',address:p.formattedAddress||'',phone:p.nationalPhoneNumber||p.internationalPhoneNumber||null,website:p.websiteUri||null,rating:p.rating??null,reviews:p.userRatingCount??null,maps:p.googleMapsUri||null,attributions:p.attributions||[]}});
+    const p=await r.json();return res.status(200).json({place:{id:p.id,name:p.displayName?.text||'',address:p.formattedAddress||'',phone:p.nationalPhoneNumber||p.internationalPhoneNumber||null,website:p.websiteUri||null,rating:p.rating??null,reviews:p.userRatingCount??null,maps:p.googleMapsUri||null,attributions:p.attributions||[],...(studioDetails===true?{photos:(p.photos||[]).slice(0,6).map(x=>({name:x.name,authorAttributions:x.authorAttributions||[]})),reviewDetails:(p.reviews||[]).slice(0,5).map(x=>({rating:x.rating,text:x.text?.text||'',authorAttribution:x.authorAttribution||{},relativePublishTimeDescription:x.relativePublishTimeDescription||''})),hours:p.regularOpeningHours?.weekdayDescriptions||[]}: {})}});
    }
    const places=[],seen=new Set();let cursor=pageToken||null,notice='';
    for(let i=0;i<limit/20;i++){
