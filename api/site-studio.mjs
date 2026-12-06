@@ -15,7 +15,7 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
   if(req.method!=='POST'){res.setHeader('Allow','POST');return res.status(405).json({error:'Método não permitido.'});}
   const token=req.headers.authorization;
   if(typeof token!=='string'||!/^Bearer [A-Za-z0-9_.-]+$/.test(token))return res.status(401).json({error:'Entre na sua conta.'});
-  const {SUPABASE_URL:url,SUPABASE_PUBLISHABLE_KEY:key,GLM_API_KEY:glm}=env;
+  const {SUPABASE_URL:url,SUPABASE_PUBLISHABLE_KEY:key,OPENROUTER_API_KEY:routerKey}=env;
   if(!url||!key)return res.status(503).json({error:'Autenticação indisponível.'});
   const {leadId,prompt,html='',confirmed}=req.body||{};
   if(typeof leadId!=='string'||!/^[a-f0-9-]{36}$/i.test(leadId)||typeof prompt!=='string'||!prompt.trim()||prompt.length>4000||typeof html!=='string'||html.length>limit||confirmed!==true)return res.status(400).json({error:'Selecione um lead, descreva o site e confirme a autorização dos dados.'});
@@ -29,7 +29,7 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
    const member=await fetchImpl(base+'/rest/v1/workspace_members?select=workspace_owner_id&user_id=eq.'+encodeURIComponent(user.id)+'&limit=1',{headers,signal:AbortSignal.timeout(7000)});
    const members=member.ok?await member.json():[];
    if(!members[0]?.workspace_owner_id)return res.status(403).json({error:'Acesso restrito à equipe LeadPilot.'});
-   if(!glm)return res.status(503).json({error:'GLM_API_KEY ainda não foi configurada na Vercel.'});
+   if(!routerKey)return res.status(503).json({error:'OPENROUTER_API_KEY ainda não foi configurada na Vercel.'});
    const query=new URLSearchParams({select:'business_name,category,city',id:'eq.'+leadId,owner_id:'eq.'+members[0].workspace_owner_id,limit:'1'});
    const leadResponse=await fetchImpl(base+'/rest/v1/leads?'+query,{headers,signal:AbortSignal.timeout(7000)});
    const leads=leadResponse.ok?await leadResponse.json():[];
@@ -41,12 +41,13 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
    if(q.count>=15||(q.count&&t-q.last<4000))return res.status(429).json({error:'Limite temporário de gerações atingido.'});
    quotas.set(user.id,{start:q.start,count:q.count+1,last:t});
    const commercial=Object.fromEntries(['business_name','category','city'].map(k=>[k,String(leads[0][k]||'').slice(0,180)]));
-   const response=await fetchImpl('https://bansos.gratis/v1/chat/completions',{
-    method:'POST',headers:{Authorization:'Bearer '+glm,'Content-Type':'application/json'},
-    body:JSON.stringify({model:'glm-5.4',messages:[{role:'system',content:system},{role:'user',content:JSON.stringify({dados_comerciais:commercial,pedido:prompt.trim(),html_anterior:html})}],max_tokens:16000}),signal:AbortSignal.timeout(90000)
+   const response=await fetchImpl('https://openrouter.ai/api/v1/chat/completions',{
+    method:'POST',headers:{Authorization:'Bearer '+routerKey,'Content-Type':'application/json','X-Title':'LeadPilot Website Studio'},
+    body:JSON.stringify({model:env.OPENROUTER_MODEL||'openrouter/free',messages:[{role:'system',content:system},{role:'user',content:JSON.stringify({dados_comerciais:commercial,pedido:prompt.trim(),html_anterior:html})}],max_tokens:16000}),signal:AbortSignal.timeout(90000)
    });
-   if(!response.ok)return res.status(response.status===429?429:502).json({error:'O provedor GLM recusou a geração (HTTP '+response.status+'). Confira a chave, limite e disponibilidade.'});
+   if(!response.ok)return res.status(response.status===429?429:502).json({error:'O provedor OpenRouter recusou a geração (HTTP '+response.status+'). Confira a chave, limite e disponibilidade.'});
    const data=await response.json();
+   if(data.error)return res.status(502).json({error:'OpenRouter não conseguiu concluir a geração. Tente novamente.'});
    if(data.choices?.[0]?.finish_reason==='length')return res.status(502).json({error:'O modelo atingiu o limite de saída. Solicite uma página menor.'});
    return res.status(200).json({html:extractHtml(data.choices?.[0]?.message?.content)});
   }catch(e){return res.status(502).json({error:e?.name==='TimeoutError'?'A geração ultrapassou o tempo limite. Tente uma página menor.':'Não foi possível gerar um documento HTML completo. Tente novamente.'});}
