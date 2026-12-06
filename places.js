@@ -7,11 +7,11 @@ const safe=x=>{try{const u=new URL(x);return ['https:','http:'].includes(u.proto
 const paths={search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',pin:'<path d="M20 10c0 6-8 11-8 11S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/>',brief:'<rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V4h8v3M3 12h18"/>',radar:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="m12 12 8-8"/><circle cx="12" cy="12" r="1"/>',globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/>',phone:'<path d="M8 3H4a1 1 0 0 0-1 1c0 9 8 17 17 17a1 1 0 0 0 1-1v-4l-5-2-2 3a14 14 0 0 1-7-7l3-2Z"/>',star:'<path d="m12 3 2.8 5.8 6.4.9-4.6 4.5 1.1 6.3-5.7-3-5.7 3 1.1-6.3-4.6-4.5 6.4-.9Z"/>',grid:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',list:'<path d="M8 5h13M8 12h13M8 19h13M3 5h1M3 12h1M3 19h1"/>',arrow:'<path d="M5 12h14m-6-6 6 6-6 6"/>',external:'<path d="M13 4h7v7m0-7-9 9"/><path d="M10 5H5v14h14v-5"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>'};
 const icon=(n,size=17)=>'<svg width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(paths[n]||'')+'</svg>';
 const categories=['Restaurantes','Clínicas','Barbearias','Oficinas','Academias','Lojas'];
-let owner=null,view='',redraw=()=>{},refreshLeads=()=>{},request=0,s=initial();
+let owner=null,view='',redraw=()=>{},refreshLeads=()=>{},onPlaceSaved=()=>{},request=0,s=initial();
 function initial(){return {city:'Pindamonhangaba, SP',category:'',source:'places',limit:100,detailMode:'complete',only:false,siteFilter:'all',socialFilter:'all',places:[],token:null,busy:false,error:'',searched:false,last:null,sort:'opportunity',layout:'grid',page:1,onlyMobile:false};}
-export function setPlacesContext(id,nextView,render,refresh){
+export function setPlacesContext(id,nextView,render,refresh,onSaved){
  if(owner!==id||view==='prospects'&&nextView!=='prospects'){request++;s=initial();closeProspect();}
- owner=id;view=nextView;redraw=render;if(refresh)refreshLeads=refresh;
+ owner=id;view=nextView;redraw=render;if(refresh)refreshLeads=refresh;if(onSaved)onPlaceSaved=onSaved;
 }
 function metric(label,value,i,tone=''){return '<div class="gp-metric"><span class="gp-metric-icon '+tone+'">'+icon(i,20)+'</span><div><small>'+label+'</small><strong>'+value+'</strong></div></div>';}
 function business(p){
@@ -44,7 +44,7 @@ document.addEventListener('click',e=>{const source=e.target.closest('[data-gp-so
 
 let prospectDialog=null,crmSending=false;
 async function resolveOfficialPlace(place){
- if(place.googlePlaceId)return place.googlePlaceId;
+ if(place.googlePlaceId)return {...place,id:place.googlePlaceId};
  const category=String(place.name||'').trim().slice(0,100),city=String(place.address||s.last?.city||s.city).trim().slice(0,120);
  if(!category||!city)throw Error('Identificação insuficiente. Consulte a empresa pela opção Google Places API.');
  const auth=await accessToken();
@@ -53,7 +53,7 @@ async function resolveOfficialPlace(place){
  if(!res.ok)throw Error(data.error||'Falha ao identificar estabelecimento no Google Places.');
  const match=matchOfficialPlace(place,data.places);
  if(!match)throw Error('Não foi possível identificar a empresa com segurança. Busque-a pela opção Google Places API e envie ao CRM sem formulário.');
- return match.id;
+ return match;
 }
 function closeProspect(){const d=prospectDialog;prospectDialog=null;d?.close();d?.remove();}
 async function openProspect(id,ai=false,toCrm=false){
@@ -63,8 +63,8 @@ async function openProspect(id,ai=false,toCrm=false){
   if(crmSending)return;
   crmSending=true;s.error='Identificando e enviando ao CRM…';redraw();
   const active=()=>owner===uid&&view==='prospects';
-  try{const officialId=await resolveOfficialPlace(place);if(!active())return;
-   const saved=await savePlaceReference(officialId,{isActive:active});
+  try{const official=await resolveOfficialPlace(place);if(!active())return;
+   const saved=await savePlaceReference(official.id,{isActive:active});if(active())onPlaceSaved(official);
    if(active()){s.error=saved.already?'Este estabelecimento já está no CRM.':'Lead enviado ao CRM na etapa Novos.';redraw();await refreshLeads({silent:true});}
   }catch(e){if(active()){s.error=e.message||'Falha ao enviar lead.';redraw();}}
   finally{crmSending=false;}return;
