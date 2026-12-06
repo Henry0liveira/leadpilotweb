@@ -1,0 +1,56 @@
+import {accessToken,user} from './supabase.js';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const emptyPrompt='Crie um site institucional moderno, responsivo, com apresentação da empresa, serviços, diferenciais e chamada para contato.';
+let owner=null,selected='',projects=new Map(),busy=false,requestId=0,formPrompt='',confirmed=false,status='',device='desktop',tab='preview';
+function setOwner(id){
+ if(owner===id)return;
+ requestId++;owner=id;selected='';projects=new Map();busy=false;formPrompt='';confirmed=false;status='';device='desktop';tab='preview';
+ if(!id)return;
+ try{const raw=JSON.parse(localStorage.getItem('lp.site-studio.'+id)||'{}');for(const [k,v] of Object.entries(raw)){if(v&&typeof v.html==='string'&&v.html.length<=180000)projects.set(k,{html:v.html,history:Array.isArray(v.history)?v.history.filter(x=>typeof x==='string').slice(-6):[]});}}catch{}
+}
+function persist(){try{localStorage.setItem('lp.site-studio.'+owner,JSON.stringify(Object.fromEntries(projects)));return true;}catch{return false;}}
+export function resetStudio(){setOwner(null);}
+export function selectStudioLead(id,leadId){setOwner(id);if(busy)return;selected=String(leadId);formPrompt='';confirmed=false;status='';}
+const getProject=()=>projects.get(selected)||{html:'',history:[]};
+const previewDocument=html=>{
+ const policy="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'; media-src 'none'";
+ return '<!doctype html><meta http-equiv="Content-Security-Policy" content="'+policy+'">'+html.replace(/^\s*<!doctype html\s*>/i,'');
+};
+export function studioMarkup(id,leads){
+ setOwner(id);
+ if(selected&&!leads.some(l=>String(l.id)===selected)&&leads.length&&!busy)selected='';
+ const p=getProject();
+ const options=leads.map(l=>'<option value="'+esc(l.id)+'" '+(String(l.id)===selected?'selected':'')+'>'+esc(l.business_name)+' · '+esc(l.category||'Empresa')+'</option>').join('');
+ return '<section class="panel site-studio"><div class="ss-top"><div><div class="panel-kicker">ORBYTA · WEBSITE STUDIO</div><h2>Da oportunidade ao demonstrativo.</h2><p>Crie uma landing page para um lead, refine pelo chat e exporte o código.</p></div><span class="ss-model">✦ GLM-5.4</span></div><div class="ss-layout"><div class="ss-controls"><label>Lead do CRM ou prospecção<select data-ss-lead '+(busy?'disabled':'')+'><option value="">Selecione uma empresa</option>'+options+'</select></label><div class="ss-chat"><div class="ss-message"><strong>Site Studio</strong><p>'+ (p.html?'Seu demonstrativo está pronto para revisão. Descreva a próxima alteração.':'Selecione um lead e gere um demonstrativo com os dados comerciais autorizados.')+'</p></div></div><form data-ss-form><label>Solicitação<textarea data-ss-prompt maxlength="4000" rows="5" placeholder="'+esc(p.html?'Ex.: mude a paleta para azul e melhore o topo':emptyPrompt)+'" '+(busy?'disabled':'')+'>'+esc(formPrompt)+'</textarea></label><label class="ss-check"><input data-ss-confirm type="checkbox" '+(confirmed?'checked':'')+' '+(busy?'disabled':'')+'> Autorizo enviar ao provedor externo o nome, segmento, cidade e o conteúdo informado, de fonte própria ou licenciada.</label><button class="btn primary" type="submit" '+(busy?'disabled':'')+'>'+(busy?'Gerando site…':p.html?'Aplicar alteração com IA':'Gerar site automaticamente')+'</button><p data-ss-status role="status">'+esc(status)+'</p></form><small>Rascunhos ficam neste navegador. Não são publicados ou enviados automaticamente.</small></div><div class="ss-workspace"><div class="ss-toolbar"><button type="button" class="btn outline small" data-ss-tab="preview" aria-pressed="'+(tab==='preview')+'">Prévia</button><button type="button" class="btn outline small" data-ss-tab="code" aria-pressed="'+(tab==='code')+'">Código</button><span class="ss-spacer"></span><button type="button" class="btn outline small" data-ss-device="desktop" aria-pressed="'+(device==='desktop')+'">Desktop</button><button type="button" class="btn outline small" data-ss-device="mobile" aria-pressed="'+(device==='mobile')+'">Celular</button><button type="button" class="btn outline small" data-ss-undo '+(!p.history.length||busy?'disabled':'')+'>Desfazer</button><button type="button" class="btn primary small" data-ss-download '+(!p.html?'disabled':'')+'>Exportar HTML</button></div><div class="ss-stage">'+(!p.html?'<div class="ss-empty"><span>✧</span><h3>Seu próximo site começa aqui.</h3><p>O resultado aparecerá nesta área.</p></div>':tab==='code'?'<textarea class="ss-code" readonly aria-label="Código HTML">'+esc(p.html)+'</textarea>':'<iframe title="Prévia isolada do demonstrativo" class="ss-frame '+(device==='mobile'?'ss-mobile':'')+'" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>')+'</div></div></div></section>';
+}
+export function mountStudio(root,id,leads){
+ const studio=root.querySelector('.site-studio');if(!studio)return;
+ const redraw=()=>{if(owner!==id||user()?.id!==id||!studio.isConnected)return;studio.outerHTML=studioMarkup(id,leads);mountStudio(root,id,leads);};
+ const frame=studio.querySelector('iframe');if(frame)frame.srcdoc=previewDocument(getProject().html);
+ studio.querySelector('[data-ss-lead]').onchange=e=>{selectStudioLead(id,e.target.value);redraw();};
+ studio.querySelector('[data-ss-prompt]').oninput=e=>{formPrompt=e.target.value;};
+ studio.querySelector('[data-ss-confirm]').onchange=e=>{confirmed=e.target.checked;};
+ studio.querySelectorAll('[data-ss-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.ssTab;redraw();});
+ studio.querySelectorAll('[data-ss-device]').forEach(b=>b.onclick=()=>{device=b.dataset.ssDevice;tab='preview';redraw();});
+ studio.querySelector('[data-ss-undo]').onclick=()=>{const p=getProject();if(busy||!p.history.length)return;projects.set(selected,{html:p.history.at(-1),history:p.history.slice(0,-1)});status=persist()?'Versão anterior restaurada.':'Versão restaurada nesta sessão; armazenamento local cheio.';redraw();};
+ studio.querySelector('[data-ss-download]').onclick=()=>{const html=getProject().html;if(!html)return;const blob=new Blob([html],{type:'text/html;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='demonstrativo-'+selected+'.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);};
+ studio.querySelector('[data-ss-form]').onsubmit=async e=>{
+  e.preventDefault();if(busy)return;
+  if(!selected||!confirmed){status='Selecione um lead e confirme a autorização dos dados.';redraw();return;}
+  const lead=leads.find(l=>String(l.id)===selected);
+  if(lead?.business_name==='Estabelecimento Google Maps'){status='Complete a ficha com dados próprios ou autorizados antes de gerar.';redraw();return;}
+  const p=getProject(),prompt=formPrompt.trim()||(!p.html?emptyPrompt:'');
+  if(!prompt){status='Descreva a alteração que deseja realizar.';redraw();return;}
+  const leadId=selected,epoch=++requestId;busy=true;status='Gerando o demonstrativo…';redraw();
+  try{
+   const token=await accessToken();
+   const response=await fetch('/api/site-studio',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({leadId,prompt,html:p.html,confirmed:true}),cache:'no-store',signal:AbortSignal.timeout(118000)});
+   const data=await response.json().catch(()=>({}));
+   if(!response.ok||typeof data.html!=='string'||!data.html)throw Error(data.error||'Não foi possível gerar o site.');
+   if(epoch!==requestId||owner!==id||user()?.id!==id)return;
+   projects.set(leadId,{html:data.html,history:[...p.history,p.html].slice(-6)});
+   formPrompt='';tab='preview';status=persist()?'Demonstrativo gerado. Revise antes de apresentar.':'Demonstrativo gerado, mas o armazenamento local está cheio.';
+  }catch(err){if(epoch===requestId&&owner===id)status=err.message||'Falha na geração.';}
+  finally{if(epoch===requestId&&owner===id){busy=false;const current=root.querySelector('.site-studio');if(current&&user()?.id===id){current.outerHTML=studioMarkup(id,leads);mountStudio(root,id,leads);}}}
+ };
+}

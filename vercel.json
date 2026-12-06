@@ -29,6 +29,9 @@
     "api/maps-scan.mjs": {
       "maxDuration": 60,
       "includeFiles": "node_modules/@sparticuz/chromium/bin/**"
+    },
+    "api/site-studio.mjs": {
+      "maxDuration": 120
     }
   }
 }
