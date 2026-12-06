@@ -144,17 +144,42 @@ function whatsappNumber(lead){
 }
 
 let liveCrmDetails=new Map(),liveCrmOwner=null,liveCrmBusy=false,liveCrmEpoch=0;
-async function loadCrmDetails(id){
+let liveCrmAttempted=new Set(),liveCrmTimer=null,liveCrmRateLimited=false;
+function resetCrmDetails(){
+ if(liveCrmTimer!==null)clearTimeout(liveCrmTimer);
+ liveCrmTimer=null;liveCrmDetails.clear();liveCrmAttempted.clear();liveCrmEpoch++;liveCrmBusy=false;liveCrmRateLimited=false;
+}
+function scheduleCrmDetails(){
+ if(state.view!=='crm'||!state.me||state.loading||liveCrmBusy||liveCrmRateLimited||liveCrmTimer!==null)return;
+ if(!chosenLeads().some(l=>l.business_name===REFERENCE_NAME&&l.google_place_id&&!liveCrmDetails.has(l.google_place_id)&&!liveCrmAttempted.has(l.google_place_id)))return;
+ const epoch=liveCrmEpoch;
+ liveCrmTimer=setTimeout(()=>{
+  liveCrmTimer=null;
+  if(epoch!==liveCrmEpoch||state.view!=='crm'||!state.me)return;
+  if(state.modal||dragged||state.loading||liveCrmBusy){scheduleCrmDetails();return;}
+  const next=chosenLeads().find(l=>l.business_name===REFERENCE_NAME&&l.google_place_id&&!liveCrmDetails.has(l.google_place_id)&&!liveCrmAttempted.has(l.google_place_id));
+  if(next)void loadCrmDetails(next.id,{automatic:true});
+ },2700);
+}
+async function loadCrmDetails(id,{automatic=false}={}){
  const uid=state.me?.id;if(!uid||state.view!=='crm'||liveCrmBusy)return;
  const lead=chosenLeads().find(l=>l.id===id&&l.google_place_id&&l.business_name===REFERENCE_NAME);
  if(!lead)return;
- liveCrmBusy=true;const epoch=liveCrmEpoch;
- try{const token=await accessToken();const response=await fetch('/api/places',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({placeId:lead.google_place_id}),cache:'no-store'});const data=await response.json();if(!response.ok||!data.place)throw Error(data.error||'Ficha indisponível.');if(epoch===liveCrmEpoch&&state.me?.id===uid&&state.view==='crm')liveCrmDetails.set(lead.google_place_id,data.place);}
- catch(e){if(epoch===liveCrmEpoch)toast(e.message||'Falha ao consultar ficha.',true);}
- finally{if(epoch===liveCrmEpoch){liveCrmBusy=false;if(state.view==='crm')render();}}
+ if(liveCrmTimer!==null){clearTimeout(liveCrmTimer);liveCrmTimer=null;}
+ liveCrmBusy=true;liveCrmAttempted.add(lead.google_place_id);const epoch=liveCrmEpoch;
+ try{
+  const token=await accessToken();
+  const response=await fetch('/api/places',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({placeId:lead.google_place_id}),cache:'no-store'});
+  const data=await response.json();
+  if(epoch!==liveCrmEpoch||state.me?.id!==uid||state.view!=='crm')return;
+  if(response.status===429)liveCrmRateLimited=true;
+  if(!response.ok||!data.place?.name)throw Error(data.error||'Nome da ficha indisponível.');
+  liveCrmDetails.set(lead.google_place_id,data.place);
+ }catch(e){if(epoch===liveCrmEpoch&&!automatic)toast(e.message||'Falha ao consultar ficha.',true);}
+ finally{if(epoch===liveCrmEpoch){liveCrmBusy=false;if(state.view==='crm'){if(!state.modal&&!dragged)render();else scheduleCrmDetails();}}}
 }
 function crm(){
-  const pipeline=chosenLeads().map(l=>{const p=liveCrmDetails.get(l.google_place_id);return l.business_name===REFERENCE_NAME?{...l,referenceOnly:true,...(p?{business_name:p.name||l.business_name,phone:p.phone||null,livePlace:p}:{})}:l;});
+  const pipeline=chosenLeads().map(l=>{const p=liveCrmDetails.get(l.google_place_id);return l.business_name===REFERENCE_NAME?{...l,referenceOnly:true,...(p?{business_name:p.name||l.business_name,phone:p.phone||null,livePlace:p}:{business_name:liveCrmAttempted.has(l.google_place_id)||liveCrmRateLimited?'Nome não consultado':'Carregando nome…'})}:l;});
   return `<div class="lead-quick-actions"><button type="button" class="btn primary" data-open-lead>${icon('plus',17)} Criar lead manual</button><span>Cadastre um estabelecimento diretamente no CRM.</span></div><div class="crm-intro"><div class="crm-intro-copy">${icon('kanban',19)} <span>Arraste os cards entre as colunas ou abra o lead para editar a etapa.</span></div><span>${pipeline.length} leads selecionados</span></div>
     <div class="kanban-scroll"><div class="kanban-board">${STAGES.map(([stage,title],idx)=>{
       const items=pipeline.filter(l=>l.pipeline_stage===stage);
@@ -217,13 +242,14 @@ function modalHtml(){
 }
 function page(){switch(state.view){case 'inbox':return inbox();case 'insights':return insights();case 'crm':return crm();case 'prospects':return placesMarkup()+prospects();case 'tasks':return tasks();case 'contacts':return contacts();default:return overview();}}
 function render(){
-  if(liveCrmOwner!==state.me?.id){liveCrmOwner=state.me?.id;liveCrmDetails.clear();liveCrmEpoch++;liveCrmBusy=false;}
-  if(state.view!=='crm'&&(liveCrmDetails.size||liveCrmBusy)){liveCrmDetails.clear();liveCrmEpoch++;liveCrmBusy=false;}
+  if(liveCrmOwner!==state.me?.id){liveCrmOwner=state.me?.id;resetCrmDetails();}
+  if(state.view!=='crm'&&(liveCrmDetails.size||liveCrmBusy||liveCrmAttempted.size||liveCrmTimer!==null||liveCrmRateLimited))resetCrmDetails();
   setPlacesContext(state.me?.id||null,state.view,render,refresh);
   const root=$('#app');if(!root)return;
   if(!state.ready){root.innerHTML='<div class="app-boot"><div class="boot-mark">✦</div><p>Preparando seu workspace…</p></div>';return;}
   if(!state.me){root.innerHTML=loginHtml();return;}
   root.innerHTML=shell(page());
+  scheduleCrmDetails();
   if(state.modal){const dialog=$('.modal'); if(dialog){dialog.scrollTop=0;dialog.querySelector('input:not([type="hidden"])')?.focus({preventScroll:true});}}
 }
 async function refresh({silent=false}={}){
