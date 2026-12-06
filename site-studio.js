@@ -49,7 +49,7 @@ export function mountStudio(root,id,leads){
    if(!response.ok||typeof data.html!=='string'||!data.html)throw Error(data.error||'Não foi possível gerar o site.');
    if(epoch!==requestId||owner!==id||user()?.id!==id)return;
    projects.set(leadId,{html:data.html,history:[...p.history,p.html].slice(-6)});
-   formPrompt='';tab='preview';status=persist()?'Demonstrativo gerado. Revise antes de apresentar.':'Demonstrativo gerado, mas o armazenamento local está cheio.';
+   formPrompt='';tab='preview';status=persist()?(data.mode==='blueprint'?'Demonstrativo gerado no modo rápido com componentes. Revise antes de apresentar.':'Demonstrativo gerado. Revise antes de apresentar.'):'Demonstrativo gerado, mas o armazenamento local está cheio.';
   }catch(err){if(epoch===requestId&&owner===id)status=err.message||'Falha na geração.';}
   finally{if(epoch===requestId&&owner===id){busy=false;const current=root.querySelector('.site-studio');if(current&&user()?.id===id){current.outerHTML=studioMarkup(id,leads);mountStudio(root,id,leads);}}}
  };

@@ -33,3 +33,25 @@ test('provider failure does not expose credential or upstream response',async()=
  const h=createHandler({env,fetchImpl:async u=>{if(u.includes('/auth/'))return Response.json({id:'member'});if(u.includes('workspace_members'))return Response.json([{workspace_owner_id:'owner'}]);if(u.includes('/rest/v1/leads'))return Response.json([{business_name:'Empresa'}]);return new Response('test-secret',{status:401});}});
  const r=await call(h,input);assert.equal(r.statusCode,502);assert.ok(!JSON.stringify(r.body).includes('test-secret'));
 });
+
+test('timeout retries with compact blueprint for a new site',async()=>{
+ let attempts=0;const h=createHandler({env,fetchImpl:async(u,o)=>{
+ if(u.includes('/auth/'))return Response.json({id:'member'});
+ if(u.includes('workspace_members'))return Response.json([{workspace_owner_id:'owner'}]);
+ if(u.includes('/rest/v1/leads'))return Response.json([{business_name:'Empresa <teste>',category:'Arquitetura'}]);
+ const b=JSON.parse(o.body);attempts++;
+ if(attempts===1){assert.equal(b.max_tokens,4500);throw new DOMException('timeout','TimeoutError');}
+ assert.equal(b.max_tokens,1400);assert.equal(b.model,'openrouter/free');
+ return Response.json({choices:[{message:{content:JSON.stringify({headline:'Espaços com propósito',subtitle:'Conheça nossa proposta',services:[{title:'Projetos',description:'Conheça as possibilidades'}],accent:'gold',theme:'editorial'})}}]});
+ }});
+ const r=await call(h,input);assert.equal(attempts,2);assert.equal(r.statusCode,200);assert.equal(r.body.mode,'blueprint');assert.match(r.body.html,/Espaços com propósito/);assert.match(r.body.html,/Empresa &lt;teste&gt;/);assert.ok(!r.body.html.includes('Empresa <teste>'));
+});
+test('two failed edits never replace original HTML',async()=>{
+ let attempts=0;const h=createHandler({env,fetchImpl:async(u)=>{
+ if(u.includes('/auth/'))return Response.json({id:'member'});
+ if(u.includes('workspace_members'))return Response.json([{workspace_owner_id:'owner'}]);
+ if(u.includes('/rest/v1/leads'))return Response.json([{business_name:'Empresa'}]);
+ attempts++;throw new DOMException('timeout','TimeoutError');
+ }});
+ const r=await call(h,{...input,html});assert.equal(attempts,2);assert.equal(r.statusCode,502);assert.match(r.body.error,/versão anterior/);assert.equal(r.body.html,undefined);
+});
