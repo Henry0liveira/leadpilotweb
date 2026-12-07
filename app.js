@@ -49,7 +49,7 @@ const truncate=(s,n=80)=>String(s||'').length>n?String(s).slice(0,n-1)+'…':Str
 const contactById=id=>state.data.contacts.find(x=>x.id===id);
 const leadsForContact=id=>state.data.leads.filter(l=>l.contact_id===id);
 const leadsForConv=c=>c&&c.chat_type!=='group'?leadsForContact(c.contact_id):[];
-const nameOfConv=c=>leadsForConv(c).length===1?leadsForConv(c)[0].business_name:
+const nameOfConv=c=>leadsForConv(c).length===1?leadName(leadsForConv(c)[0]):
   contactById(c.contact_id)?.name || contactById(c.contact_id)?.phone || c.remote_jid?.split('@')[0] || 'Contato';
 const lastMessage=id=>state.data.messages.find(m=>m.conversation_id===id);
 const outcomeOf=id=>state.data.outcomes.find(x=>x.conversation_id===id);
@@ -83,6 +83,7 @@ function shell(page){
     <header class="topbar"><div class="left-top"><button class="menu-button" data-menu aria-label="Abrir menu">${icon('menu',22)}</button><span class="breadcrumb">WORKSPACE</span><span class="crumb-sep">/</span><span class="breadcrumb-current">${labels[state.view]}</span></div><div class="top-actions">${botButton}<span class="updated">${state.refreshAt?'Atualizado '+rel(state.refreshAt):'Conectando…'}</span><button class="icon-button" title="Atualizar dados" data-refresh ${state.loading?'disabled':''}>${icon('refresh',18)}</button><span class="top-avatar">${esc(initials(state.me?.email))}</span></div></header>
     <div class="content"><div class="page-heading"><div><div class="heading-eyebrow"><span class="tiny-indicator"></span> LEADPILOT / ${esc(labels[state.view].toUpperCase())}</div><h1>${labels[state.view]}</h1><p>${subtitles[state.view]}</p></div><div class="heading-actions">${action}</div></div>
     ${state.loading&&!state.refreshAt?`<div class="loading-area"><div class="spinner"></div><span>Buscando informações do Supabase…</span></div>`:page}
+    ${state.view!=='prospects'&&visibleReferenceLeads().some(l=>liveCrmDetails.has(l.google_place_id))?`<div class="gp-footer"><strong translate="no">Google Maps</strong><span>Dados consultados ao vivo</span>${[...new Set(visibleReferenceLeads().flatMap(l=>(liveCrmDetails.get(l.google_place_id)?.attributions||[]).map(a=>a.provider)).filter(Boolean))].map(a=>`<small>${esc(a)}</small>`).join('')}</div>`:''}
     <footer class="main-footer"><span>© 2026 Orbyta Web & Development · LeadPilot</span><span>Seu workspace comercial, conectado com segurança.</span></footer></div>
   </main>${state.mobileMenu?'<button class="mobile-overlay" data-menu aria-label="Fechar menu"></button>':''}</div>${modalHtml()}`;
 }
@@ -108,7 +109,7 @@ function overview(){
   <div class="dashboard-grid"><section class="panel trend-panel"><div class="panel-header"><div><div class="panel-kicker">ATIVIDADE</div><h3>Mensagens recebidas</h3><p>Últimos 7 dias · eventos armazenados</p></div><span class="panel-chip">7 dias ${icon('chevron',14)}</span></div>
     <div class="chart-wrap"><div class="chart-rows"><span>${top}</span><span>${Math.round(top/2)}</span><span>0</span></div><div class="bar-chart">${counts.map((v,i)=>`<div class="bar-item" title="${v} mensagens"><span class="bar-track"><span class="bar-fill ${i===6?'focus':''}" style="height:${v?Math.max(6,v/top*100):0}%"></span></span><small>${new Intl.DateTimeFormat('pt-BR',{weekday:'short'}).format(dates[i]).replace('.','')}</small></div>`).join('')}</div></div><div class="chart-caption">${icon('messages',15)} ${messages.filter(m=>m.direction==='incoming').length} mensagens recebidas na amostra carregada</div></section>
     <section class="panel follow-panel"><div class="panel-header"><div><div class="panel-kicker">PRÓXIMAS AÇÕES</div><h3>Seu foco de hoje</h3><p>O que merece atenção</p></div><button class="link-button" data-nav="tasks">Ver tudo ${icon('arrow',15)}</button></div>
-    ${pending.length?`<div class="todo-stack">${pending.slice(0,4).map(a=>`<div class="todo-row"><span class="todo-symbol">${icon('calendar',18)}</span><div><strong>${esc(truncate(a.title,50))}</strong><small>${esc(leadOf(a.lead_id)?.business_name||'Atividade')} · ${a.due_at?fmt(a.due_at):'Sem prazo'}</small></div><button class="check-button" title="Concluir atividade" data-done="${a.id}">${icon('check',15)}</button></div>`).join('')}</div>`:empty('Tudo em dia!','As atividades pendentes que você criar aparecerão aqui.','check')}
+    ${pending.length?`<div class="todo-stack">${pending.slice(0,4).map(a=>`<div class="todo-row"><span class="todo-symbol">${icon('calendar',18)}</span><div><strong>${esc(truncate(a.title,50))}</strong><small>${esc(leadName(leadOf(a.lead_id))||'Atividade')} · ${a.due_at?fmt(a.due_at):'Sem prazo'}</small></div><button class="check-button" title="Concluir atividade" data-done="${a.id}">${icon('check',15)}</button></div>`).join('')}</div>`:empty('Tudo em dia!','As atividades pendentes que você criar aparecerão aqui.','check')}
     <button class="btn subtle full" data-nav="tasks">Organizar atividades ${icon('arrow',16)}</button></section></div>
   <div class="dashboard-grid bottom"><section class="panel"><div class="panel-header"><div><div class="panel-kicker">ÚLTIMAS INTERAÇÕES</div><h3>Conversas recentes</h3></div><button class="link-button" data-nav="inbox">Ver conversas ${icon('arrow',15)}</button></div>
   ${latest.length?`<div class="recent-list">${latest.map(c=>`<button class="recent-row" data-chat="${c.id}">${initialsAvatar(nameOfConv(c))}<div class="recent-main"><strong>${esc(truncate(nameOfConv(c),38))}</strong><small>${esc(truncate(lastMessage(c.id)?.content||'Conversa iniciada',57))}</small></div><span>${rel(c.last_message_at||c.created_at)}</span></button>`).join('')}</div>`:empty('Nenhuma conversa ainda','Envie uma mensagem ao WhatsApp conectado para começar.','messages')}</section>
@@ -122,7 +123,7 @@ function inbox(){
   const messageItems=selected?.id===state.selectedChat?state.thread:[];
   const latest=selected?outcomeOf(selected.id):null;
   return `<section class="panel inbox-shell"><div class="chat-sidebar"><div class="chat-top"><div><h3>Caixa de entrada</h3><p>${filtered.length} conversas</p></div><span class="icon-well">${icon('messages',18)}</span></div><form class="search-box" data-search-form><span>${icon('search',17)}</span><input name="query" value="${esc(state.search)}" placeholder="Buscar contato ou mensagem" aria-label="Buscar conversa"><button type="submit" aria-label="Buscar">${icon('arrow',16)}</button></form><div class="conversation-list">${filtered.length?filtered.map(c=>`<button class="conversation-item ${selected?.id===c.id?'selected':''}" data-chat="${c.id}">${initialsAvatar(nameOfConv(c))}<span class="conversation-copy"><span class="conversation-first"><strong>${esc(truncate(nameOfConv(c),25))}</strong><time>${rel(c.last_message_at)}</time></span><span class="conversation-summary">${esc(truncate(lastMessage(c.id)?.content||'Sem prévia carregada',55))}</span><span class="conversation-flags">${c.chat_type==='group'?badge('Grupo'):c.mode==='human'?badge('Humano','soft'):badge('Bot','green')} ${leadsForConv(c).length?badge('Lead relacionado','green'):''} ${outcomeOf(c.id)?badge(prettyOutcome(outcomeOf(c.id).outcome),'soft'):''}</span></span></button>`).join(''):empty('Sem conversas','Quando chegarem mensagens, elas aparecerão aqui.','messages')}</div></div>
-  <div class="chat-main">${selected?`<div class="chat-header">${initialsAvatar(nameOfConv(selected))}<div><strong>${esc(nameOfConv(selected))}</strong><span>${selected.chat_type==='group'?'Grupo':'WhatsApp'} · ${selected.mode==='human'?'Atendimento humano':'Bot registrado'}</span>${leadsForConv(selected).length?`<small class="linked-company">Empresa relacionada: ${esc(leadsForConv(selected).map(l=>l.business_name).join(', '))}</small>`:''}</div>${selected.chat_type!=='group'?`<button type="button" class="btn outline small" data-link-conversation="${selected.id}">${icon('link',14)} Vincular lead</button>`:''}${selected.chat_type!=='group'?`<button type="button" class="btn ${selected.mode==='human'?'primary':'danger-outline'} small" data-conversation-mode="${selected.id}" data-next-mode="${selected.mode==='human'?'bot':'human'}" ${state.busy?'disabled':''}>${icon('shield',14)} ${selected.mode==='human'?'Devolver ao bot':'Assumir atendimento'}</button>`:''}${/^[0-9]+@s\.whatsapp\.net$/.test(selected.remote_jid)?`<a class="btn outline small" href="https://wa.me/${selected.remote_jid.split('@')[0]}" target="_blank" rel="noopener noreferrer">Abrir WhatsApp ${icon('external',14)}</a>`:''}</div>
+  <div class="chat-main">${selected?`<div class="chat-header">${initialsAvatar(nameOfConv(selected))}<div><strong>${esc(nameOfConv(selected))}</strong><span>${selected.chat_type==='group'?'Grupo':'WhatsApp'} · ${selected.mode==='human'?'Atendimento humano':'Bot registrado'}</span>${leadsForConv(selected).length?`<small class="linked-company">Empresa relacionada: ${esc(leadsForConv(selected).map(leadName).join(', '))}</small>`:''}</div>${selected.chat_type!=='group'?`<button type="button" class="btn outline small" data-link-conversation="${selected.id}">${icon('link',14)} Vincular lead</button>`:''}${selected.chat_type!=='group'?`<button type="button" class="btn ${selected.mode==='human'?'primary':'danger-outline'} small" data-conversation-mode="${selected.id}" data-next-mode="${selected.mode==='human'?'bot':'human'}" ${state.busy?'disabled':''}>${icon('shield',14)} ${selected.mode==='human'?'Devolver ao bot':'Assumir atendimento'}</button>`:''}${/^[0-9]+@s\.whatsapp\.net$/.test(selected.remote_jid)?`<a class="btn outline small" href="https://wa.me/${selected.remote_jid.split('@')[0]}" target="_blank" rel="noopener noreferrer">Abrir WhatsApp ${icon('external',14)}</a>`:''}</div>
   ${latest?`<div class="chat-intelligence">${icon('spark',16)}<div><strong>${esc(prettyOutcome(latest.outcome))}</strong><span>${esc(truncate(latest.summary,150))}</span></div><button class="link-button" data-nav="insights">Detalhes ${icon('arrow',14)}</button></div>`:''}
   <div class="chat-history"><div class="chat-date">HISTÓRICO REGISTRADO</div>${messageItems.length?messageItems.map(m=>`<div class="chat-message ${m.direction==='outgoing'?'outgoing':'incoming'}"><div class="message-bubble"><p>${esc(m.content||'[mensagem sem texto]')}</p><span>${m.sender_type==='bot'?'Bot · ':m.sender_type==='operator'?'Operador · ':''}${fmt(m.created_at,true)}</span></div></div>`).join(''):empty('Carregando conversa','Selecione uma conversa para ver as mensagens recentes.','messages')}</div>
   <div class="chat-disabled">${icon('shield',17)} Histórico somente leitura · Respostas enviadas pelo bot na Oracle Cloud</div>`:empty('Selecione uma conversa','Clique em um contato à esquerda para visualizar seu histórico.','messages')}</div></section>`;
@@ -143,46 +144,82 @@ function whatsappNumber(lead){
   return whatsappPhone(lead?.whatsapp_phone)||whatsappPhone(lead?.phone)||whatsappPhone(liveCrmDetails.get(lead?.google_place_id)?.phone)||'';
 }
 
+// Live display data only: never persist Google place content in the CRM.
 let liveCrmDetails=new Map(),liveCrmOwner=null,liveCrmBusy=false,liveCrmEpoch=0;
-let liveCrmAttempted=new Set(),liveCrmTimer=null,liveCrmRateLimited=false;
-const pendingCrmPlaces=new Map();
-function receiveProspectPlace(p){if(!p?.id||!p.name)return;const entry={place:p,expires:Date.now()+120000};pendingCrmPlaces.set(p.id,entry);setTimeout(()=>{if(pendingCrmPlaces.get(p.id)===entry)pendingCrmPlaces.delete(p.id);},120000);}
-function consumeProspectPlaces(){for(const [id,entry] of pendingCrmPlaces){if(entry.expires>Date.now())liveCrmDetails.set(id,entry.place);}pendingCrmPlaces.clear();}
+let liveCrmAttempted=new Set(),liveCrmTimer=null,liveCrmRateLimited=false,liveCrmPending=new Set(),liveCrmNextAt=0,liveCrmAbort=null;
+function leadName(l){
+ if(!l)return '';
+ if(l.business_name!==REFERENCE_NAME||!l.google_place_id)return l.business_name;
+ return liveCrmDetails.get(l.google_place_id)?.name||(liveCrmAttempted.has(l.google_place_id)&&!liveCrmPending.has(l.google_place_id)?'Nome indisponível · Google Maps':'Ficha Google Maps');
+}
+function receiveProspectPlace(p){if(p?.id&&p.name&&state.me?.id===liveCrmOwner){liveCrmDetails.set(p.id,p);liveCrmAttempted.delete(p.id);}}
 function resetCrmDetails(){
  if(liveCrmTimer!==null)clearTimeout(liveCrmTimer);
- liveCrmTimer=null;liveCrmDetails.clear();liveCrmAttempted.clear();liveCrmEpoch++;liveCrmBusy=false;liveCrmRateLimited=false;
+ liveCrmAbort?.abort();liveCrmAbort=null;
+ liveCrmTimer=null;liveCrmDetails.clear();liveCrmAttempted.clear();liveCrmPending.clear();liveCrmEpoch++;liveCrmBusy=false;liveCrmRateLimited=false;liveCrmNextAt=0;
+}
+function visibleReferenceLeads(){
+ const all=state.data.leads,selected=chosenLeads();
+ const activityLeads=state.data.activities.map(a=>leadOf(a.lead_id)).filter(Boolean);
+ if(state.view==='tasks')return [...activityLeads,...selected];
+ if(state.view==='overview')return [...activityLeads,...selected];
+ if(state.view==='inbox'||state.view==='contacts')return [...all.filter(l=>l.contact_id),...selected];
+ if(state.view==='crm')return selected;
+ return [];
 }
 function scheduleCrmDetails(){
- if(state.view!=='crm'||!state.me||state.loading||liveCrmBusy||liveCrmRateLimited||liveCrmTimer!==null)return;
- if(!chosenLeads().some(l=>l.business_name===REFERENCE_NAME&&l.google_place_id&&!liveCrmDetails.has(l.google_place_id)&&!liveCrmAttempted.has(l.google_place_id)))return;
+ if(!state.me||state.loading||liveCrmBusy||liveCrmRateLimited||liveCrmTimer!==null)return;
+ const next=[...new Set(visibleReferenceLeads().filter(l=>l.business_name===REFERENCE_NAME&&l.google_place_id&&!liveCrmDetails.has(l.google_place_id)&&!liveCrmAttempted.has(l.google_place_id)).map(l=>l.google_place_id))].slice(0,5);
+ if(!next.length)return;
  const epoch=liveCrmEpoch;
  liveCrmTimer=setTimeout(()=>{
   liveCrmTimer=null;
-  if(epoch!==liveCrmEpoch||state.view!=='crm'||!state.me)return;
-  if(state.modal||dragged||state.loading||liveCrmBusy){scheduleCrmDetails();return;}
-  const next=chosenLeads().find(l=>l.business_name===REFERENCE_NAME&&l.google_place_id&&!liveCrmDetails.has(l.google_place_id)&&!liveCrmAttempted.has(l.google_place_id));
-  if(next)void loadCrmDetails(next.id,{automatic:true});
- },2700);
+  if(epoch!==liveCrmEpoch||!state.me)return;
+  if(dragged||state.loading){liveCrmNextAt=Date.now()+300;scheduleCrmDetails();return;}
+  void resolveCrmDetails(next,{automatic:true});
+ },Math.max(0,liveCrmNextAt-Date.now()));
 }
-async function loadCrmDetails(id,{automatic=false}={}){
- const uid=state.me?.id;if(!uid||state.view!=='crm'||liveCrmBusy)return;
- const lead=chosenLeads().find(l=>l.id===id&&l.google_place_id&&l.business_name===REFERENCE_NAME);
- if(!lead)return;
+function repaintResolvedNames(){
+ if(!state.modal&&!dragged&&!state.busy&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)){render();return;}
+ // Do not destroy unsaved form input while resolving names.
+ for(const option of document.querySelectorAll('#task-form select[name="lead_id"] option, #link-form select[name="lead_id"] option')){
+  const l=leadOf(option.value);if(l)option.textContent=leadName(l);
+ }
+ if(state.modal?.type==='ai-draft'){
+  const l=leadOf(state.modal.id),phone=whatsappNumber(l),title=document.querySelector('#modal-title'),info=document.querySelector('.modal .match-info'),button=document.querySelector('.modal [data-open-whatsapp]');
+  if(title)title.textContent='Mensagem para '+leadName(l);
+  if(info)info.textContent=phone?'Destino: +'+phone:'WhatsApp não informado ou número inválido';
+  if(button)button.disabled=!phone;
+ }
+}
+async function resolveCrmDetails(ids,{automatic=false}={}){
+ const uid=state.me?.id;if(!uid||liveCrmBusy||!ids.length)return;
  if(liveCrmTimer!==null){clearTimeout(liveCrmTimer);liveCrmTimer=null;}
- liveCrmBusy=true;liveCrmAttempted.add(lead.google_place_id);const epoch=liveCrmEpoch;
+ const epoch=liveCrmEpoch,controller=new AbortController();liveCrmAbort=controller;
+ liveCrmBusy=true;liveCrmPending=new Set(ids);for(const id of ids)liveCrmAttempted.add(id);
  try{
   const token=await accessToken();
-  const response=await fetch('/api/places',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({placeId:lead.google_place_id}),cache:'no-store',signal:AbortSignal.timeout(30000)});
+  if(epoch!==liveCrmEpoch||state.me?.id!==uid)return;
+  const response=await fetch('/api/places',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({placeIds:ids}),cache:'no-store',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(30000)])});
   const data=await response.json();
-  if(epoch!==liveCrmEpoch||state.me?.id!==uid||state.view!=='crm')return;
+  if(epoch!==liveCrmEpoch||state.me?.id!==uid)return;
+  if(response.status===429&&data.retryAfterMs){for(const id of ids)liveCrmAttempted.delete(id);liveCrmNextAt=Date.now()+data.retryAfterMs+100;return;}
   if(response.status===429)liveCrmRateLimited=true;
-  if(!response.ok||!data.place?.name)throw Error(data.error||'Nome da ficha indisponível.');
-  liveCrmDetails.set(lead.google_place_id,data.place);
+  if(!response.ok||!Array.isArray(data.places))throw Error(data.error||'Nome da ficha indisponível.');
+  for(const p of data.places)if(ids.includes(p.id)&&p.name)liveCrmDetails.set(p.id,p);
+  if(data.rateLimited)liveCrmRateLimited=true;
+  if(!automatic&&!data.places.length)throw Error('Não foi possível consultar a ficha.');
  }catch(e){if(epoch===liveCrmEpoch&&!automatic)toast(e.message||'Falha ao consultar ficha.',true);}
- finally{if(epoch===liveCrmEpoch){liveCrmBusy=false;if(state.view==='crm'){if(!state.modal&&!dragged)render();else scheduleCrmDetails();}}}
+ finally{if(epoch===liveCrmEpoch){liveCrmAbort=null;liveCrmBusy=false;liveCrmPending.clear();liveCrmNextAt=Math.max(liveCrmNextAt,Date.now()+2600);repaintResolvedNames();scheduleCrmDetails();}}
+}
+async function loadCrmDetails(id){
+ const l=leadOf(id);if(!l?.google_place_id||l.business_name!==REFERENCE_NAME)return;
+ if(liveCrmBusy){toast('Consultando fichas. Tente novamente em instantes.');return;}
+ liveCrmRateLimited=false;
+ await resolveCrmDetails([l.google_place_id]);
 }
 function crm(){
-  const pipeline=chosenLeads().map(l=>{const p=liveCrmDetails.get(l.google_place_id);return l.business_name===REFERENCE_NAME?{...l,referenceOnly:true,...(p?{business_name:p.name||l.business_name,phone:p.phone||null,livePlace:p}:{business_name:liveCrmAttempted.has(l.google_place_id)||liveCrmRateLimited?'Nome indisponível · Google Maps':'Ficha Google Maps'})}:l;});
+  const pipeline=chosenLeads().map(l=>{const p=liveCrmDetails.get(l.google_place_id);return l.business_name===REFERENCE_NAME?{...l,referenceOnly:true,...(p?{business_name:p.name||l.business_name,phone:p.phone||null,livePlace:p}:{business_name:leadName(l)})}:l;});
   return `<div class="lead-quick-actions"><button type="button" class="btn primary" data-open-lead>${icon('plus',17)} Criar lead manual</button><span>Cadastre um estabelecimento diretamente no CRM.</span></div><div class="crm-intro"><div class="crm-intro-copy">${icon('kanban',19)} <span>Arraste os cards entre as colunas ou abra o lead para editar a etapa.</span></div><span>${pipeline.length} leads selecionados</span></div>
     <div class="kanban-scroll"><div class="kanban-board">${STAGES.map(([stage,title],idx)=>{
       const items=pipeline.filter(l=>l.pipeline_stage===stage);
@@ -202,12 +239,12 @@ function tasks(){
   const items=state.data.activities;const pending=items.filter(a=>a.status==='pending');const completed=items.filter(a=>a.status==='completed');
   return `<div class="tasks-summary"><div class="mini-summary"><span class="mini-summary-icon purple">${icon('calendar',19)}</span><div><strong>${pending.length}</strong><span>Atividades pendentes</span></div></div><div class="mini-summary"><span class="mini-summary-icon green">${icon('check',19)}</span><div><strong>${completed.length}</strong><span>Concluídas</span></div></div><div class="mini-summary"><span class="mini-summary-icon amber">${icon('clock',19)}</span><div><strong>${pending.filter(a=>a.due_at&&new Date(a.due_at)<new Date()).length}</strong><span>Com prazo vencido</span></div></div></div>
     <section class="panel tasks-panel"><div class="panel-header"><div><div class="panel-kicker">AGENDA COMERCIAL</div><h3>Suas atividades</h3><p>Tarefas, follow-ups, reuniões e propostas</p></div><button class="btn outline small" data-open-task>${icon('plus',15)} Criar atividade</button></div>
-    ${items.length?`<div class="task-list">${[...items].sort((a,b)=>(a.status==='pending'?-1:1)-(b.status==='pending'?-1:1)||new Date(a.due_at||a.created_at)-new Date(b.due_at||b.created_at)).map(a=>`<div class="task-item"><button class="task-check ${a.status==='completed'?'completed':''}" title="${a.status==='pending'?'Marcar concluída':'Atividade concluída'}" data-done="${a.id}" ${a.status==='completed'?'disabled':''}>${a.status==='completed'?icon('check',16):''}</button><div class="task-body"><div class="task-title ${a.status==='completed'?'crossed':''}">${esc(a.title)}</div><p>${esc(a.description||'Sem descrição')}</p><div class="task-tags">${badge(TYPE_LABELS[a.activity_type]||'Atividade','soft')}<span>${icon('users',13)} ${esc(leadOf(a.lead_id)?.business_name||'Lead não encontrado')}</span>${a.due_at?`<span class="${a.status==='pending'&&new Date(a.due_at)<new Date()?'overdue':''}">${icon('clock',13)} ${fmt(a.due_at,true)}</span>`:''}</div></div>${badge(a.status==='completed'?'Concluída':a.status==='canceled'?'Cancelada':'Pendente',a.status==='completed'?'green':'soft')}</div>`).join('')}</div>`:empty('Sua lista está vazia','Crie atividades relacionadas aos leads para acompanhar o que precisa ser feito.','calendar')}</section>`;
+    ${items.length?`<div class="task-list">${[...items].sort((a,b)=>(a.status==='pending'?-1:1)-(b.status==='pending'?-1:1)||new Date(a.due_at||a.created_at)-new Date(b.due_at||b.created_at)).map(a=>`<div class="task-item"><button class="task-check ${a.status==='completed'?'completed':''}" title="${a.status==='pending'?'Marcar concluída':'Atividade concluída'}" data-done="${a.id}" ${a.status==='completed'?'disabled':''}>${a.status==='completed'?icon('check',16):''}</button><div class="task-body"><div class="task-title ${a.status==='completed'?'crossed':''}">${esc(a.title)}</div><p>${esc(a.description||'Sem descrição')}</p><div class="task-tags">${badge(TYPE_LABELS[a.activity_type]||'Atividade','soft')}<span>${icon('users',13)} ${esc(leadName(leadOf(a.lead_id))||'Lead não encontrado')}</span>${a.due_at?`<span class="${a.status==='pending'&&new Date(a.due_at)<new Date()?'overdue':''}">${icon('clock',13)} ${fmt(a.due_at,true)}</span>`:''}</div></div>${badge(a.status==='completed'?'Concluída':a.status==='canceled'?'Cancelada':'Pendente',a.status==='completed'?'green':'soft')}</div>`).join('')}</div>`:empty('Sua lista está vazia','Crie atividades relacionadas aos leads para acompanhar o que precisa ser feito.','calendar')}</section>`;
 }
 function contacts(){
   const list=state.data.contacts;
   return `<section class="panel"><div class="panel-header"><div><div class="panel-kicker">AGENDA DE CONTATOS</div><h3>Contatos do WhatsApp <span class="pill-count">${list.length}</span></h3><p>Cadastrados automaticamente após as mensagens chegarem à ponte</p></div>${badge('Sincronizado','green')}</div>
-    ${list.length?`<div class="prospects-table-wrap"><table class="data-table"><thead><tr><th>CONTATO</th><th>TELEFONE</th><th>CADASTRADO EM</th><th>CANAL</th></tr></thead><tbody>${list.map(c=>`<tr><td><div class="table-identity">${initialsAvatar(c.name||c.phone||'C')}<div><strong>${esc(c.name||'Contato sem nome')}</strong><small>${esc(truncate(c.whatsapp_jid,44))}</small></div></div></td><td>${esc(c.phone||'—')}</td><td>${fmt(c.created_at)}</td><td>${badge('WhatsApp','green')} ${leadsForContact(c.id).length?badge('Lead: '+leadsForContact(c.id).map(l=>l.business_name).join(', '),'soft'):''}</td></tr>`).join('')}</tbody></table></div>`:empty('Nenhum contato registrado','Seus contatos do WhatsApp aparecerão automaticamente aqui.','users')}</section>`;
+    ${list.length?`<div class="prospects-table-wrap"><table class="data-table"><thead><tr><th>CONTATO</th><th>TELEFONE</th><th>CADASTRADO EM</th><th>CANAL</th></tr></thead><tbody>${list.map(c=>`<tr><td><div class="table-identity">${initialsAvatar(c.name||c.phone||'C')}<div><strong>${esc(c.name||'Contato sem nome')}</strong><small>${esc(truncate(c.whatsapp_jid,44))}</small></div></div></td><td>${esc(c.phone||'—')}</td><td>${fmt(c.created_at)}</td><td>${badge('WhatsApp','green')} ${leadsForContact(c.id).length?badge('Lead: '+leadsForContact(c.id).map(leadName).join(', '),'soft'):''}</td></tr>`).join('')}</tbody></table></div>`:empty('Nenhum contato registrado','Seus contatos do WhatsApp aparecerão automaticamente aqui.','users')}</section>`;
 }
 function modalHtml(){
   if(!state.modal)return '';
@@ -217,7 +254,7 @@ function modalHtml(){
     if(!lead)return '';
     const phone=whatsappNumber(lead);
     const message=state.modal.draft??lead.ai_message_draft??'';
-    return `<div class="modal-shade" data-modal-dismiss><div role="dialog" aria-modal="true" aria-labelledby="modal-title" class="modal"><div class="modal-top"><div><span class="panel-kicker">ORBYTA · PROSPECÇÃO MANUAL</span><h2 id="modal-title">Mensagem para ${esc(liveCrmDetails.get(lead.google_place_id)?.name||lead.business_name)}</h2><p class="match-info">${phone?'Destino: +'+esc(phone):'WhatsApp não informado ou número inválido'}</p></div><button class="icon-button" data-modal-close aria-label="Fechar">${icon('close',19)}</button></div>
+    return `<div class="modal-shade" data-modal-dismiss><div role="dialog" aria-modal="true" aria-labelledby="modal-title" class="modal"><div class="modal-top"><div><span class="panel-kicker">ORBYTA · PROSPECÇÃO MANUAL</span><h2 id="modal-title">Mensagem para ${esc(leadName(lead))}</h2><p class="match-info">${phone?'Destino: +'+esc(phone):'WhatsApp não informado ou número inválido'}</p></div><button class="icon-button" data-modal-close aria-label="Fechar">${icon('close',19)}</button></div>
       <form id="ai-draft-form" class="modal-form">
         <p class="lead-form-hint">Gere uma mensagem personalizada com a IA, revise o conteúdo e envie manualmente. Marque a opção abaixo apenas se a demonstração já foi preparada para este estabelecimento. Este recurso não dispara mensagens pela Evolution API.</p>
         <label class="full site-ready-confirmation"><input type="checkbox" name="site_ready" ${state.modal.siteReady?"checked":""}> O site demonstrativo deste estabelecimento já está pronto para apresentar</label><button type="button" class="btn outline" data-generate-message="${lead.id}" ${state.busy?'disabled':''}>${icon('spark',16)} ${message?'Gerar outra mensagem com Groq':'Gerar mensagem com Groq'}</button>
@@ -235,19 +272,17 @@ function modalHtml(){
     const contact=conv?contactById(conv.contact_id):null;
     const matches=conv?leadsForConv(conv):[];
     if(!conv||!contact)return '';
-    return `<div class="modal-shade" data-modal-dismiss><div role="dialog" aria-modal="true" aria-labelledby="modal-title" class="modal"><div class="modal-top"><div><span class="panel-kicker">WHATSAPP / LEAD</span><h2 id="modal-title">Relacionar conversa ao lead</h2><p class="match-info">Número: ${esc(contact.phone||contact.whatsapp_jid)}</p></div><button type="button" class="icon-button" data-modal-close aria-label="Fechar">${icon('close',19)}</button></div><form id="link-form" class="modal-form"><p class="lead-form-hint">Confirme que esse contato representa o estabelecimento. O telefone pode ser de um atendente ou terceiro.</p><label class="full">LEAD <select name="lead_id"><option value="">Nenhum / Desvincular</option>${state.data.leads.map(l=>`<option value="${l.id}" ${matches.some(m=>m.id===l.id)?'selected':''}>${esc(l.business_name)}</option>`).join('')}</select></label><input type="hidden" name="conversation_id" value="${conv.id}"><div class="modal-bottom"><button type="button" class="btn outline" data-modal-close>Cancelar</button><button type="submit" class="btn primary">Confirmar vínculo</button></div></form></div></div>`;
+    return `<div class="modal-shade" data-modal-dismiss><div role="dialog" aria-modal="true" aria-labelledby="modal-title" class="modal"><div class="modal-top"><div><span class="panel-kicker">WHATSAPP / LEAD</span><h2 id="modal-title">Relacionar conversa ao lead</h2><p class="match-info">Número: ${esc(contact.phone||contact.whatsapp_jid)}</p></div><button type="button" class="icon-button" data-modal-close aria-label="Fechar">${icon('close',19)}</button></div><form id="link-form" class="modal-form"><p class="lead-form-hint">Confirme que esse contato representa o estabelecimento. O telefone pode ser de um atendente ou terceiro.</p><label class="full">LEAD <select name="lead_id"><option value="">Nenhum / Desvincular</option>${state.data.leads.map(l=>`<option value="${l.id}" ${matches.some(m=>m.id===l.id)?'selected':''}>${esc(leadName(l))}</option>`).join('')}</select></label><input type="hidden" name="conversation_id" value="${conv.id}"><div class="modal-bottom"><button type="button" class="btn outline" data-modal-close>Cancelar</button><button type="submit" class="btn primary">Confirmar vínculo</button></div></form></div></div>`;
   }
   if(state.modal.type==='task'){
     const leads=chosenLeads();
-    return `<div class="modal-shade" data-modal-dismiss><div role="dialog" aria-modal="true" aria-labelledby="modal-title" class="modal"><div class="modal-top"><div><span class="panel-kicker">OPERAÇÃO COMERCIAL</span><h2 id="modal-title">Nova atividade</h2></div><button class="icon-button" data-modal-close aria-label="Fechar">${icon('close',19)}</button></div><form id="task-form" class="modal-form"><label class="full">TÍTULO *<input name="title" maxlength="200" required placeholder="Ex.: Enviar proposta de site"></label><label>LEAD *<select name="lead_id" required><option value="">Selecione um lead</option>${leads.map(l=>`<option value="${l.id}">${esc(l.business_name)}</option>`).join('')}</select></label><label>TIPO<select name="activity_type">${Object.entries(TYPE_LABELS).map(([key,value])=>`<option value="${key}">${value}</option>`).join('')}</select></label><label>VENCIMENTO<input type="datetime-local" name="due_at"></label><label>STATUS<select name="status"><option value="pending">Pendente</option><option value="completed">Concluída</option></select></label><label class="full">DESCRIÇÃO<textarea name="description" rows="3" maxlength="2000" placeholder="Anote o que precisa ser feito"></textarea></label><div class="modal-bottom"><button class="btn outline" type="button" data-modal-close>Cancelar</button><button class="btn primary" type="submit" ${state.busy?'disabled':''}>${state.busy?'Salvando…':'Criar atividade'} ${icon('check',16)}</button></div></form></div></div>`;
+    return `<div class="modal-shade" data-modal-dismiss><div role="dialog" aria-modal="true" aria-labelledby="modal-title" class="modal"><div class="modal-top"><div><span class="panel-kicker">OPERAÇÃO COMERCIAL</span><h2 id="modal-title">Nova atividade</h2></div><button class="icon-button" data-modal-close aria-label="Fechar">${icon('close',19)}</button></div><form id="task-form" class="modal-form"><label class="full">TÍTULO *<input name="title" maxlength="200" required placeholder="Ex.: Enviar proposta de site"></label><label>LEAD *<select name="lead_id" required><option value="">Selecione um lead</option>${leads.map(l=>`<option value="${l.id}">${esc(leadName(l))}</option>`).join('')}</select></label><label>TIPO<select name="activity_type">${Object.entries(TYPE_LABELS).map(([key,value])=>`<option value="${key}">${value}</option>`).join('')}</select></label><label>VENCIMENTO<input type="datetime-local" name="due_at"></label><label>STATUS<select name="status"><option value="pending">Pendente</option><option value="completed">Concluída</option></select></label><label class="full">DESCRIÇÃO<textarea name="description" rows="3" maxlength="2000" placeholder="Anote o que precisa ser feito"></textarea></label><div class="modal-bottom"><button class="btn outline" type="button" data-modal-close>Cancelar</button><button class="btn primary" type="submit" ${state.busy?'disabled':''}>${state.busy?'Salvando…':'Criar atividade'} ${icon('check',16)}</button></div></form></div></div>`;
   }
   return '';
 }
 function page(){switch(state.view){case 'inbox':return inbox();case 'insights':return insights();case 'crm':return crm();case 'prospects':return placesMarkup()+prospects();case 'tasks':return tasks();case 'contacts':return contacts();default:return overview();}}
 function render(){
-  if(liveCrmOwner!==state.me?.id){liveCrmOwner=state.me?.id;pendingCrmPlaces.clear();resetCrmDetails();}
-  if(state.view==='crm'&&pendingCrmPlaces.size)consumeProspectPlaces();
-  if(state.view!=='crm'&&(liveCrmDetails.size||liveCrmBusy||liveCrmAttempted.size||liveCrmTimer!==null||liveCrmRateLimited))resetCrmDetails();
+  if(liveCrmOwner!==state.me?.id){liveCrmOwner=state.me?.id;resetCrmDetails();}
   setPlacesContext(state.me?.id||null,state.view,render,refresh,receiveProspectPlace);
   const root=$('#app');if(!root)return;
   if(!state.ready){root.innerHTML='<div class="app-boot"><div class="boot-mark">✦</div><p>Preparando seu workspace…</p></div>';return;}
@@ -301,10 +336,9 @@ document.addEventListener('click',async e=>{
   if(el.hasAttribute('data-message-lead')){
     const lead=leadOf(el.dataset.messageLead);
     if(!lead)return;
-    if(lead.google_place_id&&lead.business_name===REFERENCE_NAME&&!liveCrmDetails.has(lead.google_place_id)&&state.view==='crm')await loadCrmDetails(lead.id);
     if(!state.me||!leadOf(lead.id))return;
     state.modal={type:'ai-draft',id:lead.id,draft:lead.ai_message_draft||''};
-    render();return;
+    render();if(lead.business_name===REFERENCE_NAME&&lead.google_place_id&&!liveCrmDetails.has(lead.google_place_id)&&!liveCrmBusy)void loadCrmDetails(lead.id);return;
   }
   if(el.hasAttribute('data-generate-message')){
     const id=el.dataset.generateMessage;
@@ -325,7 +359,7 @@ document.addEventListener('click',async e=>{
     const message=document.querySelector('#ai-draft-form textarea[name="message"]')?.value?.trim()||'';
     if(!phone){toast('Este lead precisa de um número brasileiro válido de WhatsApp.',true);return;}
     // A mensagem pode ser escrita diretamente no WhatsApp.
-    if(!confirm('Abrir WhatsApp para '+lead.business_name+' (+ '+phone+')? Revise o destinatário antes de enviar.'))return;
+    if(!confirm('Abrir WhatsApp para '+leadName(lead)+' (+ '+phone+')? Revise o destinatário antes de enviar.'))return;
     // Navigate in the current tab to avoid popup blockers.
     window.location.assign(whatsappContactLink(phone,message));
     return;
@@ -381,7 +415,7 @@ document.addEventListener('click',async e=>{
     if(!lead){toast('Lead não encontrado. Atualize a lista.',true);return;}
     const related=state.data.activities.filter(a=>a.lead_id===id).length;
     const notice=related?`\nATENÇÃO: ${related} atividade(s) vinculada(s) também serão apagadas.`:'';
-    if(!confirm(`Excluir definitivamente o lead "${lead.business_name}"?${notice}\nEssa ação não pode ser desfeita.`))return;
+    if(!confirm(`Excluir definitivamente o lead "${leadName(lead)}"?${notice}\nEssa ação não pode ser desfeita.`))return;
     await run(async()=>{
       await deleteLead(id);
       state.importSelection.delete(id);

@@ -9,9 +9,11 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
   const {SUPABASE_URL:url,SUPABASE_PUBLISHABLE_KEY:key,GOOGLE_PLACES_API_KEY:google}=env;
   if(!url||!key||!google)return res.status(503).json({error:'Integração indisponível.'});
   try{
-   const {category,city,pageToken,limit=20,placeId}=req.body||{};
-   const details=placeId!==undefined;
-   if(details&&(typeof placeId!=='string'||!/^[A-Za-z0-9_-]{5,200}$/.test(placeId)))return res.status(400).json({error:'Identificador inválido.'});
+   const {category,city,pageToken,limit=20,placeId,placeIds}=req.body||{};
+   const batch=placeIds!==undefined,validId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{5,200}$/.test(id);
+   if(batch&&(placeId!==undefined||!Array.isArray(placeIds)||placeIds.length<1||placeIds.length>5||!placeIds.every(validId)))return res.status(400).json({error:'Informe de 1 a 5 identificadores válidos.'});
+   const details=placeId!==undefined||batch;
+   if(!batch&&details&&!validId(placeId))return res.status(400).json({error:'Identificador inválido.'});
    if(![20,40,60].includes(limit))return res.status(400).json({error:'Limite inválido.'});
    if(!details&&(typeof city!=='string'||typeof category!=='string'||!city.trim()||!category.trim()||city.length>120||category.length>100||(pageToken!=null&&(typeof pageToken!=='string'||pageToken.length>4096))))return res.status(400).json({error:'Informe cidade e segmento válidos.'});
    const base=url.replace(/\/$/,'');const headers={apikey:key,Authorization:token};
@@ -23,8 +25,17 @@ export function createHandler({fetchImpl=fetch,env=process.env,now=Date.now}={})
    if(!membership.ok||!(await membership.json()).some(m=>m.user_id===user.id))return res.status(403).json({error:'Acesso restrito à equipe LeadPilot.'});
    const time=now();for(const [id,v] of limits)if(time-v.start>=3600000)limits.delete(id);
    const quota=limits.get(user.id)||{start:time,last:0,count:0};
-   if(quota.count+limit/20>30||(quota.count&&time-quota.last<2500))return res.status(429).json({error:'Limite de consultas atingido. Aguarde antes de pesquisar novamente.'});
-   limits.set(user.id,{start:quota.start,last:time,count:quota.count+limit/20});
+   const ids=batch?[...new Set(placeIds)]:[],cost=batch?ids.length:limit/20;
+   if(quota.count+cost>30)return res.status(429).json({error:'Limite horário de consultas atingido.'});
+   if(quota.count&&time-quota.last<2500)return res.status(429).json({error:'Aguarde antes de pesquisar novamente.',retryAfterMs:2500-(time-quota.last)});
+   limits.set(user.id,{start:quota.start,last:time,count:quota.count+cost});
+   if(batch){
+    const results=await Promise.allSettled(ids.map(async id=>{
+     const r=await fetchImpl('https://places.googleapis.com/v1/places/'+encodeURIComponent(id),{headers:{'X-Goog-Api-Key':google,'X-Goog-FieldMask':'id,displayName,formattedAddress,nationalPhoneNumber,internationalPhoneNumber,googleMapsUri,attributions'},signal:AbortSignal.timeout(10000)});
+     if(!r.ok)return {status:r.status};const p=await r.json();return {place:{id:p.id,name:p.displayName?.text||'',address:p.formattedAddress||'',phone:p.nationalPhoneNumber||p.internationalPhoneNumber||null,maps:p.googleMapsUri||null,attributions:p.attributions||[]}};
+    }));
+    return res.status(200).json({places:results.filter(r=>r.status==='fulfilled'&&r.value.place).map(r=>r.value.place),rateLimited:results.some(r=>r.status==='fulfilled'&&r.value.status===429)});
+   }
    if(details){
     const r=await fetchImpl('https://places.googleapis.com/v1/places/'+encodeURIComponent(placeId),{headers:{'X-Goog-Api-Key':google,'X-Goog-FieldMask':'id,displayName,formattedAddress,websiteUri,nationalPhoneNumber,internationalPhoneNumber,rating,userRatingCount,googleMapsUri,attributions'},signal:AbortSignal.timeout(10000)});
     if(!r.ok)return res.status(r.status===429?429:502).json({error:'Não foi possível consultar a ficha (HTTP '+r.status+').'});
